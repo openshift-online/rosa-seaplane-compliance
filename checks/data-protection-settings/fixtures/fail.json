@@ -1,0 +1,17 @@
+{
+  "check": "data-protection-settings",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [{
+    "region": "us-east-1",
+    "ebs_default": false,
+    "volumes_listed": 1,
+    "volumes": [{"id": "vol-example", "encrypted": false}],
+    "tables_listed": 2,
+    "tables": [
+      {"name": "example-service-key", "key_class": "aws-owned"},
+      {"name": "example-aws-kms-key", "key_class": "aws-managed"}
+    ],
+    "problems": []
+  }]
+}

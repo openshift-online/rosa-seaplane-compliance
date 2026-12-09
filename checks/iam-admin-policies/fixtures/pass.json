@@ -1,0 +1,16 @@
+{
+  "check": "iam-admin-policies",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "problems": [],
+  "principals": [
+    {
+      "type": "role",
+      "name": "example-role",
+      "permissions_boundary": false,
+      "explicit_deny": false,
+      "problems": [],
+      "grants": []
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+id: certificate-renewal
+title: Expiry and renewal of attached ACM certificates
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-SVC-ASM
+  why: Reviews upcoming expiry and failed managed renewal for ACM certificates in use.
+- id: KSI-SVC-VCM
+  why: Detects attached ACM certificates that are invalid or approaching expiry.
+description: Inventories ACM certificates in each configured account and region. Flags attached
+  certificates with less than 30 days remaining, a status other than issued, or failed managed renewal.
+limits:
+- Covers certificates ACM reports as attached to AWS resources in the configured regions.
+- Amazon N2 certificate inventories and cert-manager Certificate status require separate evidence.
+- Imported and ACME certificates are checked for expiry and issuance status. ACM supplies managed renewal status only where it handles renewal.
+rules:
+  certificate.expiring:
+    kind: violation
+    title: An attached certificate expires in less than 30 days
+    fix: Renew or replace the certificate and verify the replacement is attached before expiry.
+  certificate.unissued:
+    kind: violation
+    title: An attached certificate has an invalid issuance status
+    fix: Attach a valid issued certificate to the affected resource.
+  certificate.renewal-failed:
+    kind: violation
+    title: ACM reports failed renewal for an attached certificate
+    fix: Resolve certificate validation or replacement and verify the active certificate's new expiration.
+  certificate.evidence-unverified:
+    kind: incomplete
+    title: ACM certificate evidence could not be verified
+    fix: Verify ACM inventory and certificate details access in the affected account and region.

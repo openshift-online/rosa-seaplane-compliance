@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Expected public entry points",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "scopes"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/scope"
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "region": {
+      "type": "string",
+      "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$"
+    },
+    "reference": {
+      "type": "string",
+      "pattern": "^https://github[.]com/[^/]+/[^/]+/(blob/[0-9a-f]{40}/[^ ]+|issues/[0-9]+)$"
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment",
+        "account",
+        "region",
+        "resource-types",
+        "entries"
+      ],
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/name"
+        },
+        "account": {
+          "$ref": "#/$defs/name"
+        },
+        "region": {
+          "$ref": "#/$defs/region"
+        },
+        "resource-types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "resource",
+        "protections",
+        "source-reference"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "resource": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ],
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/name"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9. /:_@-]{0,255}$"
+            }
+          }
+        },
+        "protections": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transport",
+            "authentication",
+            "required-controls"
+          ],
+          "properties": {
+            "transport": {
+              "enum": [
+                "tls",
+                "mtls",
+                "plaintext"
+              ]
+            },
+            "authentication": {
+              "$ref": "#/$defs/name"
+            },
+            "required-controls": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/name"
+              }
+            }
+          }
+        },
+        "source-reference": {
+          "$ref": "#/$defs/reference"
+        },
+        "expires": {
+          "type": "string",
+          "format": "date"
+        },
+        "dos-exception": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason", "expires"],
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expires": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        },
+        "telemetry-writers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["route", "role", "tenant"],
+            "properties": {
+              "route": {
+                "enum": ["metrics", "logs"]
+              },
+              "role": {
+                "type": "string",
+                "pattern": "^arn:[a-z0-9-]+:iam::[0-9]{12}:role/[A-Za-z0-9/_+=,.@-]+$"
+              },
+              "tenant": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,150}$"
+              }
+            }
+          }
+        },
+        "dns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "custom-hostnames"
+          ],
+          "properties": {
+            "custom-hostnames": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "format": "hostname",
+                "maxLength": 253,
+                "pattern": "^[a-z0-9.-]+\\.[a-z](?:[a-z0-9-]*[a-z0-9])?$"
+              }
+            },
+            "allow-default-endpoint": {
+              "type": "boolean"
+            }
+          },
+          "if": {
+            "required": [
+              "allow-default-endpoint"
+            ],
+            "properties": {
+              "allow-default-endpoint": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "custom-hostnames": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "resource": {
+            "properties": {
+              "type": {
+                "const": "apigateway-rest"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "dns"
+        ],
+        "properties": {
+          "dns": {
+            "required": [
+              "allow-default-endpoint"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,25 +1,227 @@
 #!/usr/bin/env python3
+"""Read deployed CloudTrail selectors and the CloudWatch alarms linked to the trail."""
 import os
+import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from collectors import prowler
-from collectors.runtime import run
+from collectors.aws.client import Aws, AwsError
+from collectors.runtime import CollectionError, mask_account_ids, run
+from lib.day_window import fmt
 from tool import environment
+
+TRAIL_CHANGES = {"CreateTrail", "UpdateTrail", "DeleteTrail", "StartLogging", "StopLogging"}
+LOG_GROUP_ARN = re.compile(r"arn:aws[a-z-]*:logs:([^:]+):([0-9]{12}):log-group:([A-Za-z0-9._/#-]+)(?::\*)?")
+EVENT_TERM = re.compile(r'(?:\(\s*)*\$\.eventName\s*=\s*(?:"([A-Za-z][A-Za-z0-9]*)"|([A-Za-z][A-Za-z0-9]*))(?:\s*\))*')
+SOURCE_TERM = re.compile(r'(?:\(\s*)*\$\.eventSource\s*=\s*(?:"cloudtrail\.amazonaws\.com"|cloudtrail\.amazonaws\.com)(?:\s*\))*')
+READ_ERRORS = (AwsError, CollectionError, ValueError, TypeError, KeyError, OSError)
+
+
+def read(aws, region, service, operation, *args):
+    data = aws.call(service, operation, "--region", region, *args, region=region)
+    if not isinstance(data, dict) or data.get("NextToken") or data.get("nextToken"):
+        raise CollectionError(f"invalid or partial {operation} response")
+    return data
+
+
+def records(value, field):
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise CollectionError(f"invalid {field} inventory")
+    return value
+
+
+def management_writes(selectors):
+    basic = records(selectors.get("EventSelectors", []), "basic event selectors")
+    advanced = records(selectors.get("AdvancedEventSelectors", []), "advanced event selectors")
+    if not {"EventSelectors", "AdvancedEventSelectors"} & selectors.keys() or (basic and advanced):
+        raise CollectionError("event selector configuration was not identifiable")
+    excluded = []
+    for selector in basic:
+        management = selector.get("IncludeManagementEvents", True)
+        direction = selector.get("ReadWriteType", "All")
+        sources = selector.get("ExcludeManagementEventSources", [])
+        if (type(management) is not bool or direction not in ("All", "WriteOnly", "ReadOnly")
+                or not isinstance(sources, list) or not all(isinstance(source, str) for source in sources)):
+            raise CollectionError("malformed basic event selector")
+        if management and direction in ("All", "WriteOnly"):
+            excluded.append(set(sources))
+    if basic:
+        return bool(excluded) and not set.intersection(*excluded)
+
+    restricted = False
+    for selector in advanced:
+        fields = {}
+        for field in records(selector.get("FieldSelectors"), "advanced selector fields"):
+            name = field["Field"]
+            if not isinstance(name, str) or name in fields:
+                raise CollectionError("malformed advanced event selector")
+            fields[name] = field
+        category = fields.get("eventCategory", {})
+        values = category.get("Equals")
+        if set(category) != {"Field", "Equals"} or not isinstance(values, list):
+            raise CollectionError("unrecognized advanced event category")
+        if "Management" not in values:
+            continue
+        direction = fields.get("readOnly")
+        if direction is not None:
+            values = direction.get("Equals")
+            if set(direction) != {"Field", "Equals"} or not isinstance(values, list):
+                raise CollectionError("unrecognized advanced read/write selector")
+            if "false" not in values:
+                continue
+        if fields.keys() <= {"eventCategory", "readOnly"}:
+            return True
+        restricted = True
+    if restricted:
+        raise CollectionError("advanced selectors restrict which management writes are recorded")
+    return False
+
+
+def filter_events(pattern):
+    """Recognize an OR of literal event names with an optional CloudTrail source guard."""
+    if not isinstance(pattern, str):
+        return None
+    pattern = pattern.strip()
+    if not (pattern.startswith("{") and pattern.endswith("}")):
+        return None
+    expression = pattern[1:-1]
+    conjunction = expression.split("&&")
+    if len(conjunction) == 2:
+        if SOURCE_TERM.fullmatch(conjunction[0].strip()):
+            expression = conjunction[1]
+        elif SOURCE_TERM.fullmatch(conjunction[1].strip()):
+            expression = conjunction[0]
+        else:
+            return None
+    elif len(conjunction) != 1:
+        return None
+    events = set()
+    for term in expression.split("||"):
+        match = EVENT_TERM.fullmatch(term.strip())
+        if not match:
+            return None
+        events.add(match[1] or match[2])
+    return events
+
+
+def configured_alarm(aws, region, log_group, metric_filter):
+    for transform in records(metric_filter.get("metricTransformations"), "filter metric transformations"):
+        namespace, metric = transform["metricNamespace"], transform["metricName"]
+        if transform.get("dimensions") or metric_filter.get("emitSystemFieldDimensions"):
+            raise CollectionError("dimensioned filter metrics require separate assessment")
+        if not isinstance(namespace, str) or not namespace or not isinstance(metric, str) or not metric:
+            raise CollectionError("invalid filter metric")
+        alarms = records(read(aws, region, "cloudwatch", "describe-alarms-for-metric",
+                              "--namespace", namespace, "--metric-name", metric).get("MetricAlarms"), "metric alarms")
+        for alarm in alarms:
+            if alarm.get("Namespace") != namespace or alarm.get("MetricName") != metric or alarm.get("Dimensions"):
+                continue
+            enabled = alarm.get("ActionsEnabled")
+            if type(enabled) is not bool or not isinstance(alarm.get("AlarmName"), str):
+                raise CollectionError("alarm action or identity was unavailable")
+            if enabled:
+                return {"log_group": log_group, "filter": mask_account_ids(metric_filter["filterName"]),
+                        "namespace": mask_account_ids(namespace), "metric": mask_account_ids(metric),
+                        "alarm": mask_account_ids(alarm["AlarmName"])}
+    return None
+
+
+def monitoring(aws, account, destination):
+    if destination in (None, ""):
+        return {"configured": False, "detail": "the trail has no CloudWatch Logs destination"}
+    match = LOG_GROUP_ARN.fullmatch(destination) if isinstance(destination, str) else None
+    if not match:
+        return {"configured": None, "detail": "the trail's CloudWatch log group ARN could not be verified"}
+    region, log_owner, log_group = match.groups()
+    if log_owner != account:
+        return {"configured": None, "detail": "the log group is in another account and its owner must provide alarm evidence"}
+    safe_group = mask_account_ids(log_group)
+    try:
+        filters = records(read(aws, region, "logs", "describe-metric-filters",
+                               "--log-group-name", log_group).get("metricFilters"), "log group metric filters")
+    except READ_ERRORS:
+        return {"configured": None, "detail": f"could not read metric filters for {safe_group}"}
+
+    problems = set()
+    for metric_filter in filters:
+        events = filter_events(metric_filter.get("filterPattern"))
+        if events is None:
+            problems.add("a filter expression could not be assessed")
+            continue
+        if not TRAIL_CHANGES <= events:
+            continue
+        try:
+            alarm = configured_alarm(aws, region, safe_group, metric_filter)
+        except READ_ERRORS:
+            problems.add("could not verify an alarm on the filter's metric")
+            continue
+        if alarm:
+            return {"configured": True, "detail": "found a trail-change filter and enabled metric alarm", **alarm}
+    if problems:
+        return {"configured": None, "detail": f"{safe_group} (" + ", ".join(sorted(problems)) + ")"}
+    return {"configured": False, "detail": f"{safe_group} has no trail-change filter with an enabled alarm"}
+
+
+def trail_state(aws, account, trail):
+    name = mask_account_ids(trail["Name"])
+    arn, home = trail["TrailARN"], trail["HomeRegion"]
+    result = {"name": name, "organization": trail.get("IsOrganizationTrail") is True,
+              "logging": None, "management_writes": None, "problems": [],
+              "monitoring": monitoring(aws, account, trail.get("CloudWatchLogsLogGroupArn"))}
+    try:
+        status = read(aws, home, "cloudtrail", "get-trail-status", "--name", arn)
+        if type(status.get("IsLogging")) is not bool:
+            raise CollectionError("missing trail logging status")
+        result["logging"] = status["IsLogging"]
+    except READ_ERRORS:
+        result["problems"].append("could not verify trail logging status")
+    try:
+        selectors = read(aws, home, "cloudtrail", "get-event-selectors", "--trail-name", arn)
+        if selectors.get("TrailARN", arn) != arn:
+            raise CollectionError("event selectors referenced a different trail")
+        result["management_writes"] = management_writes(selectors)
+    except READ_ERRORS:
+        result["problems"].append("could not verify management write selectors")
+    return result
+
+
+def region_state(aws, account, region, observed):
+    try:
+        trails = records(read(aws, region, "cloudtrail", "describe-trails", "--include-shadow-trails").get("trailList"),
+                         "regional trail inventory")
+        eligible = {}
+        for trail in trails:
+            if (not all(isinstance(trail.get(key), str) and trail[key] for key in ("TrailARN", "HomeRegion", "Name"))
+                    or type(trail.get("IsMultiRegionTrail")) is not bool):
+                raise CollectionError("trail scope or identity was unavailable")
+            if trail["IsMultiRegionTrail"]:
+                eligible[trail["TrailARN"]] = trail
+    except READ_ERRORS:
+        return {"region": region, "trails": None}
+    for arn, trail in eligible.items():
+        if arn not in observed:
+            observed[arn] = trail_state(aws, account, trail)
+    return {"region": region, "trails": [observed[arn] for arn in sorted(eligible)]}
 
 
 def collect(target):
+    aws = Aws(os.environ["AWS_PROFILE"])
     regions = environment.load()["regions"]
-    if not regions:
-        raise prowler.ProwlerError("no regions to check")
-    check = os.environ["RSC_CHECK"]
-    version, checks = prowler.load_checks(check, Path(__file__).with_name("prowler.yaml"))
-    scan = prowler.scan(os.environ["AWS_PROFILE"], regions, os.getenv("RSC_PROWLER") or "prowler",
-                        int(os.getenv("RSC_PROWLER_TIMEOUT", "900")), version, checks)
-    return {"check": check, "target": target, "target_type": "aws_accounts",
-            "collected_at": scan["collection"]["generated_at"], **scan}
+    observed = {}
+    account = None
+    if regions:
+        try:
+            account = read(aws, regions[0], "sts", "get-caller-identity")["Account"]
+            if not isinstance(account, str) or not re.fullmatch(r"[0-9]{12}", account):
+                raise CollectionError("invalid account identity")
+        except READ_ERRORS:
+            account = None
+    return {"check": os.environ["RSC_CHECK"], "target": target,
+            "collected_at": fmt(datetime.now(timezone.utc)),
+            "regions": [region_state(aws, account, region, observed) for region in regions]}
 
 
 if __name__ == "__main__":

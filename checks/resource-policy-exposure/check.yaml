@@ -1,0 +1,27 @@
+id: resource-policy-exposure
+title: Public S3 bucket policies
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-ELP
+  why: Identifies S3 bucket policies the provider classifies as publicly granting permissions.
+- id: KSI-SVC-ASM
+  why: Reviews the public-policy status of owned general purpose S3 buckets.
+- id: KSI-SVC-SIN
+  why: Detects public bucket-policy configuration that could permit client access outside trusted paths.
+description: Inventories owned general purpose S3 buckets in each configured account and reads
+  their policy status from AWS. Reports policies that S3 classifies as public.
+limits:
+- The check assesses bucket-policy classification. Effective access requires separate evidence for public access blocks, ACLs and access points.
+- Grants to specific external principals or whole organizations, and policies for other services, require an external-access analyzer or an approved trust baseline.
+- S3 directory buckets require a separate inventory. An account with a complete empty general purpose bucket inventory has no findings.
+rules:
+  resource-policy.public-bucket:
+    kind: violation
+    title: An S3 bucket policy is classified public
+    fix: Scope the bucket policy to specific trusted principals and verify its policy status after the change.
+  resource-policy.evidence-unverified:
+    kind: incomplete
+    title: S3 public-policy evidence could not be verified
+    fix: Verify that the collector can list owned buckets and read each bucket's policy status in its region.

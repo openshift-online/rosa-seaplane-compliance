@@ -1,0 +1,32 @@
+id: iam-admin-policies
+title: Direct IAM administrator grants
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-DFP
+  why: Identifies explicit all-action, all-resource identity-policy grants.
+- id: KSI-IAM-ELP
+  why: Checks directly assigned IAM policies for administrator permissions exceeding least privilege.
+description: Reads directly assigned inline policies and default managed policy versions for IAM users,
+  groups and roles. Reports unrestricted administrator grants and distinguishes broad grants that
+  omit a known administrator action.
+limits:
+- The inventory covers ordinary IAM principals. AWS service-linked roles are outside this scope.
+- Groups are evaluated as policy grant sources. Their member relationships and service-specific administrator permissions require separate evidence.
+- Combines unconditional, all-resource allows that restore excluded actions. A confirmed missing or globally denied administrator action rules out unrestricted access for the direct policies examined.
+- Conditions, permissions boundaries and scoped denies can constrain a broad grant. When the evidence does not establish their effect, the assessment is incomplete.
+- Organization controls, session and resource policies, and approval of administrator exceptions require separate evidence.
+rules:
+  iam-admin.unrestricted-grant:
+    kind: violation
+    title: An IAM principal has an unconditional administrator grant
+    fix: Replace the identified policy grant with permissions scoped to the principal's responsibilities.
+  iam-admin.grant-unresolved:
+    kind: incomplete
+    title: A broad IAM policy grant could not be resolved
+    fix: Review the applicable policy conditions, permissions boundaries and denies to determine the permissions actually granted.
+  iam-admin.evidence-unverified:
+    kind: incomplete
+    title: IAM policy evidence could not be read or assessed
+    fix: Verify that the role can read IAM authorization details, then review the affected principal and policy.

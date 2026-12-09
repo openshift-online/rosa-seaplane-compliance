@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Render intended Argo CD and Grafana authentication configuration."""
+
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github.commits import Gh, GhError
+from collectors.github.source_tree import pinned_source
+from collectors.github.ui_baseline import load, select
+from collectors.runtime import CollectionError, run
+from collectors.ui_authentication import collect_rendered
+from lib.day_window import fmt
+from tool import environment
+
+
+def collect(target):
+    config = environment.load()
+    deployment = config["deployment"]
+    evidence = {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+                "scope": "rendered", "platform": None, "baseline": None, "applications": [], "problems": []}
+    if target == "central":
+        evidence["scope"] = "no-platform-ui"
+        return evidence
+    cluster = "regional-cluster" if target == "regional" else "management-cluster" if target.startswith("management-") else None
+    if not cluster or not deployment:
+        evidence["problems"].append("could not resolve intended platform UI scope")
+        return evidence
+    gh = Gh()
+    record = load(gh, config, target)
+    if record:
+        evidence["baseline"] = record["provenance"]
+    approvals = select(record, ("region", "application"), "ui-role-mapping")
+    repository = deployment["repository"]
+    try:
+        with pinned_source(repository, deployment["branch"], gh) as (branch, revision, source):
+            evidence["platform"] = {"repository": repository, "branch": branch, "revision": revision}
+            evidence["applications"], evidence["problems"] = collect_rendered(
+                source, config["name"], config["regions"], cluster, approvals)
+    except (CollectionError, GhError, OSError, subprocess.SubprocessError):
+        evidence["problems"].append("could not read pinned platform rendering inputs")
+    return evidence
+
+
+if __name__ == "__main__":
+    run(collect)

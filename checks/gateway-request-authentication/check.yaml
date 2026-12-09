@@ -1,0 +1,30 @@
+id: gateway-request-authentication
+title: Authentication of Seaplane API gateway requests
+kind: event
+targets: accounts
+account: regional
+frequency: daily
+requirements:
+- id: KSI-SVC-VCM
+  why: Reviews the AWS identity recorded by the REST API gateway for requests that invoked its integration.
+- id: KSI-MLA-RVL
+  why: Reviews gateway access logs automatically and checks their request count against the stage metric.
+description: Reviews the Seaplane API gateway's access logs for a complete UTC day. Flags integration
+  attempts with a missing or invalid caller ARN and reconciles observed requests with the gateway's Count metric.
+limits:
+- Covers the Seaplane API gateway stage in each configured regional account region.
+- The caller ARN is recorded at the gateway. Receipt of that identity and authorization by Seaplane API require application evidence.
+- RHOBS route policies, writer attribution, and scheduled tests of rejected requests require separate evidence.
+rules:
+  gateway.missing-caller:
+    kind: violation
+    title: A gateway integration attempt lacks an authenticated caller ARN
+    fix: Check the deployed route authentication and the caller identity field in the stage access-log format.
+  gateway.unclassified-requests:
+    kind: incomplete
+    title: Some requests could not be classified from the gateway log
+    fix: Confirm the integration latency, status and gateway error fields against known forwarded and rejected requests.
+  gateway.log-coverage-unverified:
+    kind: incomplete
+    title: Gateway access-log coverage could not be verified
+    fix: Verify the stage log destination, log delivery, and the CloudWatch Count metric for the same UTC day.

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import cluster_activity, eks_audit, logs_insights, namespace_cleanup, zoa
+from collectors.aws.client import Aws, AwsError
+from collectors.runtime import CollectionError, run
+from tool.aws_access import readonly_profile
+
+COUNTERS = ("writes", "sensitive_writes", "interactive_writes", "iam_writes", "service_writes", "system_writes",
+            "kubernetes_writes", "unattributed_writes", "anonymous_writes", "impersonated_writes",
+            "unresolved_writes", "zoa_identity_writes", "namespace_cleanup_writes")
+WRITE_FIELDS = cluster_activity.IDENTITY + r'''
+| fields if(api_group = "" and resource = "pods" and subresource like /^(exec|attach|portforward)$/, 1, 0) as connected,
+         if(verb = "create" and subresource = "" and ((api_group = "authentication.k8s.io" and resource = "tokenreviews")
+              or (api_group = "authorization.k8s.io" and resource = "subjectaccessreviews")), 1, 0) as access_review
+| fields if(access_review = 0 and verb like /^(create|update|patch|delete|deletecollection)$/, 1, 0) as mutating
+| fields if(completed = 1 and dry_run = 0 and uri != "" and (mutating = 1 or connected = 1)
+             and (successful = 1 or (connected = 1 and code = 101)), 1, 0) as write
+| fields if(username = "system:anonymous", "anonymous",
+         if(iam_principal != "", "iam",
+         if(username like /^system:serviceaccount:/, "service",
+         if(username like /^system:/, "system", if(username != "", "kubernetes", "unattributed"))))) as actor,
+         if(connected = 1 or (api_group = "" and resource = "pods" and subresource = "ephemeralcontainers"), 1, 0) as interactive,
+         if(username like /^system:node:[a-z0-9._-]+$/ and jsonStringify(e.user.groups) like /"system:nodes"/, 1, 0) as node_authenticated'''
+QUERY = WRITE_FIELDS + r'''
+| stats count(*) as records, sum(recognized) as audit_events, sum(write) as writes,
+    sum(if(write = 1 and ((api_group = "rbac.authorization.k8s.io" and resource like /^(roles|rolebindings|clusterroles|clusterrolebindings)$/)
+                        or (api_group = "" and resource like /^(secrets|serviceaccounts)$/)), 1, 0)) as sensitive_writes,
+    sum(if(write = 1 and interactive = 1, 1, 0)) as interactive_writes,
+    sum(if(write = 1 and actor = "iam", 1, 0)) as iam_writes,
+    sum(if(write = 1 and actor = "service", 1, 0)) as service_writes,
+    sum(if(write = 1 and actor = "system", 1, 0)) as system_writes,
+    sum(if(write = 1 and actor = "kubernetes", 1, 0)) as kubernetes_writes,
+    sum(if(write = 1 and actor = "unattributed", 1, 0)) as unattributed_writes,
+    sum(if(write = 1 and actor = "anonymous", 1, 0)) as anonymous_writes,
+    sum(if(write = 1 and ispresent(e.impersonatedUser.username), 1, 0)) as impersonated_writes,
+    sum(if(write = 1 and ZOA_IDENTITY, 1, 0)) as zoa_identity_writes,
+    sum(if(NAMESPACE_CLEANUP, 1, 0)) as namespace_cleanup_writes,
+    sum(if(completed = 1 and (mutating = 1 or connected = 1) and (code = 0 or uri = ""), 1, 0)) as unresolved_writes
+    by bin(1h) as hour'''.replace("ZOA_IDENTITY", zoa.WRITE_IDENTITY).replace("NAMESPACE_CLEANUP", namespace_cleanup.DIRECT_CLEANUP)
+
+
+def collect_details(aws, config, target, region, window, cluster, approvals):
+    totals = cluster["audit"]["totals"]
+    total = totals["writes"] - totals["anonymous_writes"]
+    group = f"/aws/eks/{cluster['name']}/cluster"
+    expression = eks_audit.EVENTS + WRITE_FIELDS
+    verified = []
+    if count := totals["namespace_cleanup_writes"]:
+        try:
+            verified, summaries = namespace_cleanup.collect_writes(aws, region, group, window, expression, count)
+            cluster["audit"]["namespace_cleanup"] = summaries
+        except logs_insights.LogsInsightsError:
+            cluster["problems"].append("namespace cleanup write query did not complete successfully")
+        except CollectionError as error:
+            cluster["problems"].append(str(error))
+    temporary_grants = [entry for entry in approvals if entry["kind"] == "zoa-binding"]
+    if temporary_grants:
+        try:
+            owner, table = zoa.execution_source(config, region)
+            reader = aws if owner == target else Aws(readonly_profile(owner))
+            rows, lifecycles = zoa.collect_role_lifecycles(
+                aws, reader, region, cluster["name"], table, window, eks_audit.EVENTS,
+                WRITE_FIELDS, temporary_grants)
+            verified.extend(rows)
+            cluster["audit"]["zoa_role_lifecycles"] = lifecycles
+        except (AwsError, logs_insights.LogsInsightsError):
+            cluster["problems"].append("temporary ZOA role write evidence could not be collected")
+        except CollectionError as error:
+            cluster["problems"].append(str(error))
+    try:
+        cluster["audit"]["write_review"] = cluster_activity.collect_writes(
+            aws, region, group, window, expression, total, approvals, verified=verified)
+    except logs_insights.LogsInsightsError:
+        cluster["problems"].append("write group or individual event query did not complete successfully")
+    except CollectionError as error:
+        cluster["problems"].append(str(error))
+    collect_zoa(aws, config, target, region, window, cluster)
+
+
+def collect_zoa(aws, config, target, region, window, cluster):
+    audit = cluster["audit"]
+    count = audit["totals"]["zoa_identity_writes"]
+    if not count:
+        return
+    evidence = {"source": None, "writes": [], "problem": None}
+    audit["zoa"] = evidence
+    try:
+        owner, table = zoa.execution_source(config, region)
+        evidence["source"] = {"account": owner, "table": table}
+        reader = aws if owner == target else Aws(readonly_profile(owner))
+        evidence["writes"] = zoa.correlate_writes(
+            aws, reader, region, cluster["name"], table, window, eks_audit.EVENTS + WRITE_FIELDS, count)
+    except AwsError:
+        evidence["problem"] = "could not read ZOA execution evidence"
+    except CollectionError as error:
+        evidence["problem"] = str(error)
+
+
+if __name__ == "__main__":
+    run(lambda target: eks_audit.collect(target, QUERY, COUNTERS, collect_details=collect_details))

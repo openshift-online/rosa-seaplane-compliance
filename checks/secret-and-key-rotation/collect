@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.credential_rotation import READ_ERRORS, current_secret_version, rotation_settings
+from collectors.github.commits import Gh
+from collectors.github.registers import RegisterError, RegisterReader
+from collectors.runtime import run
+from lib.day_window import fmt
+from tool import environment
+
+
+def external_rotation(aws, region, name, expectation):
+    try:
+        current = current_secret_version(aws, region, name)
+    except READ_ERRORS:
+        current = None
+    record = expectation.get("rotation-record")
+    return {"current_version_id": current,
+            "record": {key.replace("-", "_"): value for key, value in record.items()} if record else None}
+
+
+def collect(target):
+    collected_at = fmt(datetime.now(timezone.utc))
+    aws = Aws(os.environ["AWS_PROFILE"])
+    env = environment.load()
+    regions = [rotation_settings(aws, region) for region in env["regions"]]
+    register = None
+    if any(region["secrets"] for region in regions):
+        try:
+            register = RegisterReader(Gh(), env["records"]).read("secret-rotation", environment=env["name"])
+        except RegisterError as error:
+            for region in regions:
+                if any(secret["enabled"] is not True for secret in region["secrets"]):
+                    region["problems"].append(str(error))
+        else:
+            expectations = {(row["region"], row["name"]): row for row in register["entries"]
+                            if row["account"] == target}
+            sources = {row["id"]: row["name"] for row in expectations.values()}
+            for region in regions:
+                for secret in region["secrets"]:
+                    if row := expectations.get((region["region"], secret["name"])):
+                        secret["expectation"] = {"id": row["id"], "method": row["method"]}
+                        if row["method"] == "derived":
+                            secret["expectation"]["source_name"] = sources.get(row["source-id"])
+                        elif row["method"] == "external":
+                            secret["external_rotation"] = external_rotation(aws, region["region"], secret["name"], row)
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": collected_at,
+            "rotation_register": register["provenance"] if register else None, "regions": regions}
+
+
+if __name__ == "__main__":
+    run(collect)

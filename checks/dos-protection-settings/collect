@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Collect protections for public endpoints across a declared account."""
+
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import boundary, dos
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import RegisterError, RegisterReader
+from collectors.runtime import run
+from lib.day_window import fmt
+from tool import aws_access, environment
+
+
+def collect_for(target, config, aws, gh, account_id):
+    now = datetime.now(timezone.utc)
+    evidence = {"check": "dos-protection-settings", "target": target, "collected_at": fmt(now),
+                "register": None, "regions": [], "problems": []}
+    problems = evidence["problems"]
+    home = config["regions"][0]
+    caller = aws.call("sts", "get-caller-identity", "--region", home)
+    partition = caller["Arn"].split(":")[1]
+    if caller["Account"] != account_id:
+        problems.append("the active account does not match the declared account")
+        return evidence
+
+    exceptions = {}
+    try:
+        register = RegisterReader(gh, config["records"]).read("entry-points", environment=config["name"])
+    except RegisterError:
+        pass  # An unreadable exception matters when no protection can be verified.
+    else:
+        evidence["register"] = register["provenance"]
+        for entry in register["entries"]:
+            resource, exception = entry["resource"], entry.get("dos-exception")
+            if resource["account"] == target and exception and now.date() < date.fromisoformat(exception["expires"]):
+                exceptions[(resource["region"], resource["type"], resource["name"])] = entry["id"]
+
+    try:
+        statuses = boundary.region_status(aws, home)
+        regions = [row["name"] for row in statuses if row["opt_in"] != "not-opted-in"]
+        if set(config["regions"]) - set(regions):
+            problems.append("a declared region is absent or unavailable in the account")
+    except dos.READ_ERRORS:
+        problems.append("the enabled-region inventory could not be read")
+        regions = config["regions"]
+
+    try:
+        protected = dos.shield_protections(aws)
+    except dos.READ_ERRORS:
+        protected = None
+
+    def evidence_for(region, endpoints, issues):
+        for endpoint in endpoints:
+            selector = (region, endpoint.pop("kind"), endpoint.pop("resource"))
+            endpoint["exception"] = exceptions.get(selector)
+        return {"name": region, "endpoints": endpoints, "problems": issues}
+
+    def regional(region):
+        issues = []
+        endpoints = dos.regional_endpoints(aws, region, partition, account_id, protected, issues)
+        return evidence_for(region, endpoints, issues)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        evidence["regions"] = list(pool.map(regional, regions))
+
+    endpoints, issues = [], []
+    try:
+        endpoints.extend(dos.distributions(aws, protected))
+    except dos.READ_ERRORS:
+        issues.append("could not finish reading the public distribution inventory")
+    evidence["regions"].append(evidence_for("global", endpoints, issues))
+    return evidence
+
+
+def collect(target):
+    config = environment.load()
+    accounts = aws_access.resolve_accounts(config, aws_access.snapshot_file(config))
+    return collect_for(target, config, Aws(os.environ["AWS_PROFILE"]), Gh(), accounts[target])
+
+
+if __name__ == "__main__":
+    run(collect)

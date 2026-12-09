@@ -1,0 +1,48 @@
+{
+  "check": "cluster-access-entries",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [
+    {
+      "region": "example",
+      "declared_clusters": [
+        "test"
+      ],
+      "missing_clusters": [],
+      "problems": [],
+      "clusters": [
+        {
+          "name": "test",
+          "authentication_mode": "api-and-config-map",
+          "problems": [],
+          "entries": [
+            {
+              "principal": "test-principal",
+              "username": "test-role-session",
+              "type": "STANDARD",
+              "groups": [],
+              "policies": [
+                {
+                  "policy": "test-policy",
+                  "scope": "namespace",
+                  "namespaces": [
+                    "test"
+                  ]
+                }
+              ]
+            }
+          ],
+          "pod_identities": [
+            {
+              "id": "test-id",
+              "namespace": "test",
+              "service_account": "test-service",
+              "role": "test-role",
+              "target_role": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

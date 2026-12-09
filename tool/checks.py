@@ -37,6 +37,10 @@ def load(root=ROOT):
         require(not re.search(r"\b(?:FedRAMP|KSI|NIST)\b", check["title"], re.I), "use a certification-neutral title")
         require(check.get("kind") in {"state", "event"}, "invalid kind")
         require(check.get("targets") in {"accounts", "repos", "pipelines", "clusters"}, "invalid targets")
+        if "account" in check:
+            account = check["account"]
+            require(check["targets"] == "accounts" and isinstance(account, str)
+                    and re.fullmatch(r"[a-z0-9-]+", account), "invalid logical account scope")
         require(isinstance(check.get("limits"), list), "limits must be a list")
         require(isinstance(check.get("timeout-minutes", 30), int) and check.get("timeout-minutes", 30) > 0,
                 "invalid timeout")

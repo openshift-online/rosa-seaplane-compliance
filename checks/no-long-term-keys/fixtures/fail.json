@@ -5,12 +5,15 @@
   "collection": {
     "complete": true,
     "source": "iam-credential-report",
+    "principals_observed": 3,
     "generated_at": "2026-10-01T00:00:00Z"
   },
   "principals": [
     {
       "principal_type": "root",
       "name": "<root_account>",
+      "console_password_enabled": true,
+      "access_key_present": true,
       "credentials": [
         {
           "credential_type": "access-key",
@@ -27,6 +30,7 @@
     {
       "principal_type": "iam-user",
       "name": "example-automation",
+      "console_password_enabled": false,
       "credentials": [
         {
           "credential_type": "access-key",
@@ -43,6 +47,7 @@
     {
       "principal_type": "iam-user",
       "name": "example-worker",
+      "console_password_enabled": true,
       "credentials": [
         {
           "credential_type": "access-key",

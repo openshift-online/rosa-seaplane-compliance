@@ -1,0 +1,27 @@
+id: cluster-access-entries
+title: Cluster API authentication and access entries
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-DFP
+  why: Verifies the cluster's access entry configuration and centralized API authentication mode.
+description: Discovers clusters in the configured accounts and regions and verifies API-only authentication.
+  Records access entries, associated policies and workload identity bindings for review.
+limits:
+- The expected cluster names come from the EKS log groups declared per account and region.
+- Findings cover missing declared clusters and authentication mode. Approved grants and workload bindings require a reviewed identity map.
+- Principal, username and role mappings are retained in private run evidence for attribution.
+rules:
+  cluster-access.authentication-mode:
+    kind: violation
+    title: A cluster permits authentication through a legacy ConfigMap
+    fix: Migrate required identities to cluster access entries and enforce API-only authentication.
+  cluster-access.missing-cluster:
+    kind: violation
+    title: A declared cluster was absent from the live inventory
+    fix: Verify the cluster deployment and the declared account, region and log-group scope.
+  cluster-access.evidence-incomplete:
+    kind: incomplete
+    title: Cluster access evidence was incomplete
+    fix: Verify discovery, access configuration, policy and workload identity reads for the affected cluster.

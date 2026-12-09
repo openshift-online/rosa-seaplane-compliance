@@ -1,0 +1,42 @@
+id: security-services-enabled
+title: AWS Config recording and GuardDuty coverage
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-EIS
+  why: Confirms AWS Config recording and the recording scope for EKS clusters.
+- id: KSI-IAM-SUS
+  why: Checks GuardDuty availability and Kubernetes audit monitoring where EKS is present.
+description: Reads customer-managed Config recorder status, EKS cluster inventory, and GuardDuty
+  configuration in each configured account and region.
+limits:
+- Requires a customer-managed Config recorder that is recording. An old or missing success timestamp leaves recent recording evidence incomplete.
+- Config resource scope is evaluated for the AWS EKS cluster type where EKS clusters are present.
+- GuardDuty EKS audit protection is evaluated when EKS clusters are present and a detector is enabled.
+- Inspector, ECR scanning, Security Hub, EKS audit delivery and findings routes require separate evidence.
+rules:
+  security-services.config-stopped:
+    kind: violation
+    title: The customer-managed AWS Config recorder is absent or stopped
+    fix: Configure and start the required AWS Config recorder.
+  security-services.config-failed:
+    kind: violation
+    title: AWS Config reported a recording failure
+    fix: Resolve the recorder error, then confirm recording succeeds.
+  security-services.config-eks-excluded:
+    kind: violation
+    title: AWS Config excludes EKS clusters from recording
+    fix: Include the EKS cluster resource type in the Config recorder scope.
+  security-services.guardduty-disabled:
+    kind: violation
+    title: GuardDuty is absent or disabled
+    fix: Enable GuardDuty in the affected account and region.
+  security-services.eks-audit-disabled:
+    kind: violation
+    title: GuardDuty EKS audit monitoring is disabled in a region with EKS clusters
+    fix: Enable the GuardDuty EKS audit logs protection feature.
+  security-services.evidence-unverified:
+    kind: incomplete
+    title: Recent recording or security-service coverage could not be verified
+    fix: Verify regional inventory access and recorder activity in the preceding 24 hours.

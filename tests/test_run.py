@@ -40,28 +40,45 @@ with open(os.environ["RSC_OUT"], "w") as f:
             (folder / "policy.rego").write_text("""package checks.example
 import rego.v1
 deny contains "bad [rule: problem]" if input.target == "bad"
+deny contains "bad [rule: problem]" if input.target == "mixed"
 deny contains "unknown [rule: missing]" if input.target == "unknown"
+deny contains "unknown [rule: missing]" if input.target == "mixed"
 deny contains "bad [rule: new]" if input.target == "undeclared"
 """)
             check = dict(id="example", kind="state", targets="repos", rules={
                 "problem": {"kind": "violation"}, "missing": {"kind": "incomplete"}},
                 **{"timeout-minutes": 0.025})
             selected = {"example": check, "empty": {**check, "id": "empty", "targets": "clusters"}}
-            names = ["unreadable", "invalid", "slow", "missing", "mismatch", "bad-schema", "bad", "unknown", "undeclared", "org/example"]
-            with patch.dict(os.environ, RSC_DATE="inherited"), contextlib.redirect_stdout(io.StringIO()):
+            names = ["unreadable", "invalid", "slow", "missing", "mismatch", "bad-schema",
+                     "bad", "unknown", "mixed", "undeclared", "org/example"]
+            output = io.StringIO()
+            with patch.dict(os.environ, RSC_DATE="inherited"), contextlib.redirect_stdout(output):
                 dest = run.run(root, {"name": "fixture", "repos": names}, selected, "2026-01-01")
             record = json.loads((dest / "results.json").read_text())
             example = record["checks"]["example"]
-            self.assertEqual(example["result"], "fail")
-            self.assertEqual(record["checks"]["empty"]["result"], "error")
-            self.assertEqual([example["targets"][t]["result"] for t in names],
-                             ["error", "error", "error", "error", "error", "error", "fail", "incomplete", "fail", "pass"])
+            fields = ("result", "verdict", "evidence_coverage")
+            statuses = {
+                "error": ("error", "undetermined", "incomplete"),
+                "fail": ("fail", "fail", "complete"),
+                "incomplete": ("incomplete", "undetermined", "incomplete"),
+                "mixed": ("fail", "fail", "incomplete"),
+                "pass": ("pass", "pass", "complete"),
+            }
+            self.assertEqual(tuple(example[f] for f in fields), statuses["mixed"])
+            self.assertEqual(tuple(record["checks"]["empty"][f] for f in fields), statuses["error"])
+            self.assertEqual(
+                [tuple(example["targets"][name][f] for f in fields) for name in names],
+                [statuses["error"]] * 6 + [statuses[s] for s in ("fail", "incomplete", "mixed", "fail", "pass")],
+            )
+            self.assertRegex(output.getvalue(), r"example\s+state\s+verdict=fail\s+evidence=incomplete")
             self.assertEqual(len((dest / "logs/example/unreadable.log").read_text().splitlines()), 20)
             self.assertIn("timed out", example["targets"]["slow"]["error"])
             self.assertEqual(
                 {str(path.relative_to(dest / "evidence")) for path in (dest / "evidence").rglob("*.json")},
-                {f"repos/{slug}/example.json" for slug in ("org%2Fexample", "bad", "unknown", "undeclared")},
+                {f"repos/{slug}/example.json" for slug in ("org%2Fexample", "bad", "unknown", "mixed", "undeclared")},
             )
             self.assertTrue((dest / "logs/example/bad-schema.json").is_file())
             self.assertFalse(list((root / "runs").glob(".tmp-*")))
-            self.assertIn("bad [rule: problem]", (dest / "findings.md").read_text())
+            findings = (dest / "findings.md").read_text()
+            self.assertIn("Verdict: **fail** · Evidence coverage: **incomplete**", findings)
+            self.assertIn("bad [rule: problem]", findings)

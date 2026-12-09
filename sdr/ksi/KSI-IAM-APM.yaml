@@ -1,0 +1,14 @@
+id: KSI-IAM-APM
+owner: platform-team
+reviewed: false
+measures: >-
+  The AWS IAM credential report identifies IAM users with console passwords.
+  The IAM account summary shows whether a root password is present.
+automation: >-
+  The daily credential check reads both sources through the read-only AWS role.
+  Unavailable password status makes the credential evidence incomplete.
+validation: >-
+  Tests cover root and IAM user password findings, clean inventories and incomplete reads.
+gaps:
+- The credential check reports one result for passwords and access keys.
+- Authentication methods used by federated identities require separate identity-provider evidence.

@@ -1,0 +1,14 @@
+{
+  "check": "data-protection-settings",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [{
+    "region": "us-east-1",
+    "ebs_default": true,
+    "volumes_listed": 1,
+    "volumes": [{"id": "vol-example", "encrypted": true}],
+    "tables_listed": 1,
+    "tables": [{"name": "example-table", "key_class": "customer-managed"}],
+    "problems": []
+  }]
+}

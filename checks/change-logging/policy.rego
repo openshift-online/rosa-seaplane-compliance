@@ -1,63 +1,95 @@
-# change-logging. Input: one target collected by checks/change-logging/collect.
 package checks.change_logging
 
 import rego.v1
 
 applies if input.check == "change-logging"
 
-# See check.yaml for each denial and its fix.
 with_rule(id, text) := sprintf("%s [rule: %s]", [text, id])
 
-required_checks := {
-	"cloudtrail_multi_region_enabled",
-	"cloudtrail_multi_region_enabled_logging_management_events",
-	"cloudwatch_log_metric_filter_and_alarm_for_cloudtrail_configuration_changes_enabled",
+records_writes(trail) if {
+	trail.logging == true
+	trail.management_writes == true
 }
 
-# These two report once per region audited, so each region checked needs its own result.
-per_region_checks := {
-	"cloudtrail_multi_region_enabled",
-	"cloudtrail_multi_region_enabled_logging_management_events",
+may_record_writes(trail) if {
+	trail.logging != false
+	trail.management_writes != false
 }
 
-results(check) := [f | some f in input.findings; f.check_id == check]
+has_write_coverage(region) if {
+	some trail in region.trails
+	records_writes(trail)
+}
+
+possible_write_coverage(region) if {
+	some trail in region.trails
+	may_record_writes(trail)
+}
+
+has_alarm(region) if {
+	some trail in region.trails
+	records_writes(trail)
+	trail.monitoring.configured == true
+}
+
+possible_alarm(region) if {
+	some trail in region.trails
+	may_record_writes(trail)
+	trail.monitoring.configured != false
+}
+
+alarm_details(region) := concat(" · ", [sprintf("%s (%s)", [trail.name, trail.monitoring.detail]) |
+	some trail in region.trails
+	may_record_writes(trail)
+])
 
 deny contains msg if {
 	applies
-	not input.collection.complete == true
-	msg := with_rule("change-logging.collection-incomplete", sprintf("%s: the Prowler collection was incomplete, so nothing can be concluded", [input.target]))
-}
-
-# A required check with no result at all.
-deny contains msg if {
-	applies
-	some check in required_checks
-	count(results(check)) == 0
-	msg := with_rule("change-logging.check-no-result", sprintf("%s: %s left no result, so it cannot be treated as passed", [input.target, check]))
-}
-
-# A per-region check missing a result for a region that was checked.
-deny contains msg if {
-	applies
-	some check in per_region_checks
-	count(results(check)) > 0
-	some region in input.collection.regions
-	count([f | some f in results(check); f.region == region]) == 0
-	msg := with_rule("change-logging.check-no-region-result", sprintf("%s: %s left no result for region %s, so it cannot be treated as passed there", [input.target, check, region]))
-}
-
-deny contains msg if {
-	applies
-	some f in input.findings
-	f.check_id in required_checks
-	f.status == "FAIL"
-	msg := with_rule("change-logging.check-failed", sprintf("%s: %s failed in %s for %s: %s", [input.target, f.check_id, f.region, f.resource_name, f.detail]))
+	count(object.get(input, "regions", [])) == 0
+	msg := with_rule("change-logging.evidence-unverified", "no regional trail evidence was collected")
 }
 
 deny contains msg if {
 	applies
-	some f in input.findings
-	f.check_id in required_checks
-	not f.status in {"PASS", "FAIL"}
-	msg := with_rule("change-logging.check-not-assessed", sprintf("%s: %s could not be assessed in %s (status %s): %s", [input.target, f.check_id, f.region, f.status, f.detail]))
+	some region in input.regions
+	region.trails == null
+	msg := with_rule("change-logging.evidence-unverified", sprintf("Could not read the CloudTrail inventory in %s", [region.region]))
+}
+
+deny contains msg if {
+	applies
+	some region in input.regions
+	is_array(region.trails)
+	not possible_write_coverage(region)
+	msg := with_rule("change-logging.management-writes-missing", sprintf("No active multi-region trail records management writes in %s", [region.region]))
+}
+
+deny contains msg if {
+	applies
+	some region in input.regions
+	not has_write_coverage(region)
+	possible_write_coverage(region)
+	details := concat(" · ", [sprintf("%s (%s)", [trail.name, problem]) |
+		some trail in region.trails
+		may_record_writes(trail)
+		some problem in trail.problems
+	])
+	msg := with_rule("change-logging.evidence-unverified", sprintf("Management write logging is unverified in %s. %s", [region.region, details]))
+}
+
+deny contains msg if {
+	applies
+	some region in input.regions
+	has_write_coverage(region)
+	not possible_alarm(region)
+	msg := with_rule("change-logging.trail-change-alarm-missing", sprintf("No verified trail-change alarm in %s. %s", [region.region, alarm_details(region)]))
+}
+
+deny contains msg if {
+	applies
+	some region in input.regions
+	has_write_coverage(region)
+	not has_alarm(region)
+	possible_alarm(region)
+	msg := with_rule("change-logging.evidence-unverified", sprintf("Trail-change alarm evidence is unverified in %s. %s", [region.region, alarm_details(region)]))
 }

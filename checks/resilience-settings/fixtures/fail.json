@@ -1,0 +1,29 @@
+{
+  "check": "resilience-settings",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "source": {
+        "repository": "example/platform",
+        "branch": "main",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "deploy/integration/us-east-1/pipeline-regional-cluster-inputs/terraform.json"
+      },
+      "tables_listed": 1,
+      "problems": [],
+      "tables": [
+        {
+          "name": "example-zoa",
+          "require_deletion_protection": true,
+          "require_pitr": true,
+          "exists": true,
+          "deletion_protection": false,
+          "pitr": false,
+          "recovery_days": null
+        }
+      ]
+    }
+  ]
+}

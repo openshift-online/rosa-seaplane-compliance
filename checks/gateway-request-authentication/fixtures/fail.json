@@ -1,0 +1,20 @@
+{
+  "check": "gateway-request-authentication",
+  "target": "regional",
+  "collected_at": "2026-01-03T10:00:00Z",
+  "covers_date": "2026-01-02",
+  "regions": [{
+    "region": "us-east-1",
+    "metric_count": 3,
+    "problems": [],
+    "access_logs": {
+      "requests": 3,
+      "integrated_requests": 2,
+      "missing_caller": 1,
+      "unclassified_requests": 0,
+      "forbidden": 2,
+      "throttled": 0,
+      "server_errors": 0
+    }
+  }]
+}

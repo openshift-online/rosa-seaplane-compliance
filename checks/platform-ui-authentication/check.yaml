@@ -1,0 +1,38 @@
+id: platform-ui-authentication
+title: Platform UI authentication
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-APM
+  why: Verifies the configured identity provider and removes anonymous and local login paths in platform UIs.
+- id: KSI-MLA-ALA
+  why: Verifies that UI role assignments follow approved identity-provider group mappings.
+description: Renders platform UI configuration at the configured deployment revision. Checks anonymous access,
+  local authentication, the identity provider and approved group-to-role mappings.
+limits:
+- Covers Argo CD on regional and management clusters and Grafana on regional clusters.
+- Recorded configuration is deployment intent. Verifying the applied Kubernetes configuration requires a snapshot.
+- The deployment inputs identify the intended OIDC issuer and client. Group mappings are read from the private identity provider register.
+- Delegated connectors and unresolvable configuration overrides are incomplete evidence.
+rules:
+  ui-auth.anonymous-access:
+    kind: violation
+    title: The UI configuration allows anonymous access
+    fix: Require sign-in and disable authentication bypasses.
+  ui-auth.local-authentication:
+    kind: violation
+    title: The UI configuration permits unapproved local authentication
+    fix: Disable unapproved local accounts and password authentication.
+  ui-auth.identity-provider:
+    kind: violation
+    title: The UI configuration does not require the approved identity provider
+    fix: Configure the approved issuer and client and disable alternate authentication methods.
+  ui-auth.group-mapping:
+    kind: violation
+    title: The UI configuration lacks the approved group role mapping
+    fix: Require approved group claims and apply the reviewed group and role mappings.
+  ui-auth.evidence-unverified:
+    kind: incomplete
+    title: UI authentication settings could not be verified
+    fix: Verify pinned rendering inputs and the approved group mapping for the affected UI.

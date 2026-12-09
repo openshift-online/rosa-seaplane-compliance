@@ -1,0 +1,33 @@
+{
+  "collected_at": "2026-03-02T03:00:00Z",
+  "covers_date": "2026-03-01",
+  "target": "example",
+  "check": "log-delivery-current",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "sources": [
+        {
+          "api": "example-api",
+          "log_group": "/aws/api-gateway/example/prod/access",
+          "requests": 245,
+          "events": 245,
+          "ingested": 247,
+          "traffic_intervals": 100,
+          "traffic_intervals_without_logs": 0,
+          "problems": []
+        },
+        {
+          "api": "example-metrics",
+          "log_group": "/aws/api-gateway/example-metrics/prod/access",
+          "requests": 180,
+          "events": 180,
+          "ingested": 178,
+          "traffic_intervals": 95,
+          "traffic_intervals_without_logs": 0,
+          "problems": []
+        }
+      ]
+    }
+  ]
+}

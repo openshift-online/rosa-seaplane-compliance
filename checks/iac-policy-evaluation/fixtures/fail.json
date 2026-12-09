@@ -1,0 +1,30 @@
+{
+  "check": "iac-policy-evaluation",
+  "target": "example/platform",
+  "collected_at": "2026-01-15T00:00:00Z",
+  "source": {"branch": "main", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "environment": "integration",
+  "applicable": true,
+  "merge_window": {"start": "2026-01-14T00:00:00Z", "end": "2026-01-15T00:00:00Z"},
+  "source_files": 2,
+  "terraform_files": 1,
+  "renders": ["integration/sample/service"],
+  "chart_sources": [],
+  "providers": [{"root": "infra", "provider": "example/cloud", "version_pinned": true, "hashes_verified": false}],
+  "workloads": [{
+    "subject": "integration/sample/service deployment",
+    "containers": [{"name": "app", "privileged": false, "can_escalate": true, "runs_as_root": false}],
+    "host_network": false, "host_pid": false, "host_ipc": false, "host_path": true, "host_ports": false
+  }],
+  "roles": [{"subject": "integration/sample/service role", "wildcard": true}],
+  "transports": [{"subject": "infra/main.tf", "plaintext_service": true, "database_tls_modes": ["require"]}],
+  "gate": {
+    "configuration_read": true,
+    "required": [],
+    "expected": ["policy"],
+    "changes": []
+  },
+  "exceptions": [],
+  "exception_source": null,
+  "problems": []
+}

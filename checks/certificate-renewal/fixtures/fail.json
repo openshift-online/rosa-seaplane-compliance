@@ -1,0 +1,16 @@
+{
+  "check": "certificate-renewal",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [{
+    "region": "us-east-1",
+    "listed": 1,
+    "problems": [],
+    "certificates": [{
+      "id": "example-certificate",
+      "expires_at": "2026-03-02T00:00:00Z",
+      "status": "ISSUED",
+      "renewal_status": "FAILED"
+    }]
+  }]
+}

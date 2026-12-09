@@ -1,0 +1,32 @@
+id: resilience-settings
+title: DynamoDB backup and deletion protection settings
+kind: state
+targets: accounts
+account: regional
+frequency: daily
+requirements:
+- id: KSI-RPL-ABO
+  why: Verifies the configured protection and point-in-time recovery settings of platform DynamoDB tables.
+description: Compares DynamoDB point-in-time recovery and deletion protection with the requirements for
+  ZOA and API authorization tables derived from the platform's pinned regional deployment inputs.
+limits:
+- Targets the configured regional account and regions. Expected tables come from the platform deployment repository and its configured branch.
+- The current deployment model requires point-in-time recovery for non-ephemeral ZOA tables and ties both protections on authorization tables to their retention setting.
+- Assesses whether required options are enabled. Recovery-window objectives, backup copies, other stores, and successful restore tests require separate evidence.
+rules:
+  resilience.missing-table:
+    kind: violation
+    title: A declared DynamoDB table is missing
+    fix: Reconcile the deployed inventory and the pinned regional deployment inputs.
+  resilience.pitr-disabled:
+    kind: violation
+    title: Required DynamoDB point-in-time recovery is disabled
+    fix: Enable point-in-time recovery for the affected table through the platform deployment.
+  resilience.deletion-protection-disabled:
+    kind: violation
+    title: Required DynamoDB deletion protection is disabled
+    fix: Enable deletion protection for the affected table through the platform deployment.
+  resilience.evidence-unverified:
+    kind: incomplete
+    title: DynamoDB resilience evidence could not be verified
+    fix: Verify the deployment inputs, inventory, table settings, and continuous backup access for the affected region.

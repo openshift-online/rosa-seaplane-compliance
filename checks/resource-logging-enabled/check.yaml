@@ -1,0 +1,31 @@
+id: resource-logging-enabled
+title: Cluster and API gateway logging configuration
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-MLA-LET
+  why: Verifies the configured delivery and required event fields for declared cluster and gateway logging sources.
+description: Verifies API, audit and authenticator logs on deployed EKS clusters, and access logging for
+  the REST API stages declared in the environment. Checks log destinations and structured request fields.
+limits:
+- EKS coverage includes the three control-plane log types declared by both platform cluster modules. The collector records all enabled types.
+- Gateway coverage follows the REST API access log groups declared per account and region.
+- Delivery freshness, other platform services, and reviewed logging exclusions require additional evidence.
+rules:
+  resource-logging.missing-source:
+    kind: violation
+    title: A declared logging source is absent
+    fix: Verify the deployed cluster or REST API stage and its declared account and region.
+  resource-logging.missing-records:
+    kind: violation
+    title: A logging source is missing required record types or fields
+    fix: Enable the required control-plane log types or configure stage access logs with the required JSON fields.
+  resource-logging.destination:
+    kind: violation
+    title: A logging destination is missing or differs from the declared group
+    fix: Provision the declared log group and configure the source to send logs to it.
+  resource-logging.evidence-incomplete:
+    kind: incomplete
+    title: Resource logging configuration could not be verified
+    fix: Verify read permissions and the logging configuration for the affected resource.

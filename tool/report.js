@@ -125,11 +125,17 @@ function table(headers, values, parent = main) {
   draw();
 }
 function targetTable(key) {
-  const targets = Object.entries(run.checks[key]?.targets || {});
+  const check = run.checks[key];
+  const targets = Object.entries(check?.targets || {});
   if (!targets.length)
     return add(
       "p",
-      run.checks[key] ? "No configured targets." : "Check did not run.",
+      check ? "No configured targets." : "Check did not run.",
+    );
+  if (check.verdict)
+    return table(
+      ["Target", "Verdict", "Evidence coverage"],
+      targets.map(([name, t]) => [name, chip(t.verdict), chip(t.evidence_coverage)]),
     );
   table(
     ["Target", "Result"],
@@ -347,9 +353,15 @@ function checkDetail(key) {
   detailHeading("Checks", key, check.title);
   add("p", undefined, main, "lede").append(prose(check.description));
   const meta = add("p", undefined, main, "check-meta");
-  const status = chip(result(key));
-  status.dataset.result = result(key);
-  meta.append(status, check.frequency + " · " + check.targets + " · " + check.kind + " check");
+  const latest = run.checks[key];
+  if (latest?.verdict) {
+    meta.append("Verdict ", chip(latest.verdict), "Evidence coverage ", chip(latest.evidence_coverage));
+  } else {
+    const status = chip(result(key));
+    status.dataset.result = result(key);
+    meta.append(status);
+  }
+  meta.append(check.frequency + " · " + check.targets + " · " + check.kind + " check");
   for (const r of check.requirements) {
     const mapping = add("p", undefined, main, "mapping");
     mapping.append(link(ksi[r.id] ? "KSIs" : "Rules", r.id), " ", prose(r.why));
@@ -429,12 +441,14 @@ function render() {
   if (rows[tab]) listRequirements(tab);
   else if (tab === "Checks")
     table(
-      ["Check", "Title", "Kind", "Targets", "Latest results"],
+      ["Check", "Title", "Kind", "Targets", "Verdict", "Evidence coverage", "Target results"],
       Object.entries(catalog).map(([k, c]) => [
         link(tab, k),
         c.title,
         c.kind,
         c.targets,
+        run.checks[k]?.verdict ?? "—",
+        run.checks[k]?.evidence_coverage ?? "—",
         Object.entries(run.checks[k]?.targets || {})
           .map(([n, t]) => n + " · " + t.result)
           .join(", ") || result(k),

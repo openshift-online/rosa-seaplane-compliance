@@ -22,13 +22,24 @@ repos:
   - openshift-online/rosa-seaplane-internal
   - openshift-online/rosa-seaplane-kube-applier
   - openshift-online/rosa-seaplane-zoa
+records:
+  repository: openshift-online/rosa-seaplane-internal
+  registers: compliance/registers
 accounts:
   central:
     snapshot-path: control_account_id
   regional:
     snapshot-path: "{region}.rc_account_id"
+    log-query-groups:
+      us-east-1:
+        - /aws/eks/regional/cluster
+        - /aws/api-gateway/regional/prod/access
+        - /aws/api-gateway/regional-rhobs/prod/access
   management-mc01:
     snapshot-path: "{region}.mc_account_ids.mc01"
+    log-query-groups:
+      us-east-1:
+        - /aws/eks/mc01/cluster
   management-mc02:
     snapshot-path: "{region}.mc_account_ids.mc02"
 

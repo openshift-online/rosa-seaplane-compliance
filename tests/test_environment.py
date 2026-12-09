@@ -18,12 +18,42 @@ class Environments(unittest.TestCase):
         self.assertEqual([a["name"] for a in env["accounts"]], ["central", "regional", "management-mc01"])
         self.assertEqual(env["saml_role"], "rosa-hyperfleet-int-admin")
 
+    def test_registry_branch_defaults_to_main(self):
+        source = {"repository": "example/fork", "registers": "compliance/registers"}
+        for records in (source, {**source, "branch": None}, {**source, "branch": ""}):
+            with self.subTest(records=records):
+                self.assertEqual(environment._records(records, "integration.yaml")["branch"], "main")
+
+    def test_register_source_is_an_audited_target_at_the_configured_branch(self):
+        source = {"repository": "example/fork", "registers": "compliance/registers", "branch": "review/registers"}
+        target = {"name": "example/fork", "account": None, "branch": "review/registers"}
+        for repos in (["example/upstream"], ["example/upstream", "example/fork"]):
+            self.assertEqual(environment.targets({"repos": repos, "records": source}, "repos"),
+                             [{"name": "example/upstream", "account": None}, target])
+
     def test_stage_has_two_management_accounts(self):
         names = [a["name"] for a in environment.load("stage", {})["accounts"]]
         self.assertEqual(names, ["central", "regional", "management-mc01", "management-mc02"])
 
     def test_account_names_are_logical_names_only(self):
         self.assertEqual(environment.account_names("integration", {}), ["central", "regional", "management-mc01"])
+
+    def test_account_target_scope_uses_only_the_named_account(self):
+        env = environment.load("integration", {})
+        self.assertEqual(environment.targets(env, "accounts", "regional"),
+                         [{"name": "regional", "account": "regional"}])
+        self.assertEqual(environment.targets(env, "accounts", "outside"), [])
+
+    def test_log_query_groups_are_assigned_to_their_own_accounts(self):
+        for name in ("integration", "stage"):
+            groups = {a["name"]: a["log_query_groups"] for a in environment.load(name, {})["accounts"]}
+            self.assertEqual(groups["central"], {})
+            self.assertEqual(groups["regional"], {"us-east-1": [
+                "/aws/eks/regional/cluster", "/aws/api-gateway/regional/prod/access",
+                "/aws/api-gateway/regional-rhobs/prod/access"]})
+            self.assertEqual(groups["management-mc01"], {"us-east-1": ["/aws/eks/mc01/cluster"]})
+            if name == "stage":
+                self.assertEqual(groups["management-mc02"], {})
 
     def test_accounts_flag_prints_names_one_per_line(self):
         import subprocess
@@ -86,6 +116,12 @@ class DeploymentBlock(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             (Path(t) / "demo.yaml").write_text(text)
             return environment.load("demo", {}, Path(t))
+
+    def test_invalid_log_query_groups_are_rejected(self):
+        for scope in ("{us-east-1: ['*']}", "{us-east-1: ['arn:aws:logs:example']}",
+                      "{us-west-2: [/aws/eks/regional/cluster]}", "{us-east-1: [/group, /group]}"):
+            with self.subTest(scope=scope), self.assertRaises(environment.EnvironmentError_):
+                self.load(BASE + f"    log-query-groups: {scope}\n")
 
     def test_shipped_environments_name_their_pipelines_and_the_lag(self):
         for name in ("integration", "stage"):

@@ -1,26 +1,37 @@
 id: no-long-term-keys
-title: Active long-term AWS access keys
+title: Standing AWS passwords and access keys
 kind: state
 targets: accounts
 frequency: daily
 requirements:
 - id: KSI-IAM-SNU
   why: Identifies standing AWS credentials that could be replaced with short-lived access.
-description: The IAM credential report lists key slots for the root user and each IAM user. An active access
-  key on any listed principal is a finding.
+- id: KSI-IAM-APM
+  why: Detects console passwords on root and IAM users as evidence for passwordless sign-in.
+description: Uses the IAM credential report and account summary to detect active access keys, any root
+  access key, and console passwords on root and IAM users.
 limits:
-- The inventory reflects the report’s generation time. Keys created and deleted between reports can be missed.
-- Coverage includes root and IAM user access keys in the selected AWS accounts. Roles, federated identities,
-  console passwords, MFA, SSH and service-specific credentials are outside scope.
+- The report reflects its recorded generation time. The account summary reflects the time it was read.
+  Credentials created and deleted between observations can be missed.
+- Coverage includes root and IAM users in the selected AWS accounts. Roles, federated identities, MFA,
+  SSH and service-specific credentials require separate evidence.
 - GitHub tokens, Kubernetes service accounts and other non-AWS credentials require separate evidence.
 rules:
   credentials.inventory-incomplete:
     kind: incomplete
     title: The credential inventory was incomplete
-    fix: Re-run the collection; the credential report did not complete or could not be read for this account.
+    fix: Verify that the account summary and credential report are readable and have the required fields, then rerun the check.
   credentials.long-term-active:
     kind: violation
     title: An account principal holds an active long-term credential
     fix: Replace the long-term access key with short-lived credentials (a role assumed with temporary
       credentials, or workload identity federation) and delete the key. Until it is removed this stays
       a finding.
+  credentials.console-password-enabled:
+    kind: violation
+    title: An account principal has a console password
+    fix: Move IAM users to federated sign-in and remove their console passwords. Manage member-account root access centrally.
+  credentials.root-key-present:
+    kind: violation
+    title: A root access key exists
+    fix: Delete the root access key and use scoped temporary credentials for AWS access.

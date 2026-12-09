@@ -20,7 +20,7 @@ def parse_bool(value: str, column: str, user: str) -> bool:
     if v in ("true", "false"):
         return v == "true"
     # "N/A" and "not_supported" mean the column does not apply to this principal.
-    if v in ("n/a", "not_supported", ""):
+    if v in ("n/a", "not_supported"):
         return False
     raise ReportError(f"unexpected value {value!r} in {column} for {user!r}")
 
@@ -42,8 +42,12 @@ def credential_report_principals(report: dict) -> list:
              "active": parse_bool(row[f"access_key_{n}_active"], f"access_key_{n}_active", user)}
             for n in (1, 2)
         ]
-        principals.append({"principal_type": "root" if user == ROOT_ROW else "iam-user",
-                           "name": "root" if user == ROOT_ROW else user, "credentials": credentials})
+        principal = {"principal_type": "root" if user == ROOT_ROW else "iam-user",
+                     "name": "root" if user == ROOT_ROW else user, "credentials": credentials}
+        password = (row.get("password_enabled") or "").strip().lower()
+        if user != ROOT_ROW and password in ("true", "false"):
+            principal["console_password_enabled"] = password == "true"
+        principals.append(principal)
     if not any(p["principal_type"] == "root" for p in principals):
         raise ReportError("credential report has no root row; it is not a complete inventory")
     return principals
@@ -62,11 +66,20 @@ def list_keys(aws: Aws) -> list:
         raise CollectionError(f"could not list the account's access keys: {e}") from None
 
 
-def root_has_keys(aws: Aws) -> bool:
+def account_summary(aws: Aws) -> dict:
     try:
-        return int((aws.call("iam", "get-account-summary").get("SummaryMap") or {}).get("AccountAccessKeysPresent", 0)) > 0
+        summary = aws.call("iam", "get-account-summary").get("SummaryMap")
     except AwsError as e:
         raise CollectionError(f"could not read the account summary: {e}") from None
+    if summary is None:
+        return {}
+    if not isinstance(summary, dict):
+        raise CollectionError("invalid IAM account summary")
+    return summary
+
+
+def root_has_keys(aws: Aws) -> bool:
+    return int(account_summary(aws).get("AccountAccessKeysPresent", 0)) > 0
 
 
 def last_used(aws: Aws, key_id: str) -> dict:

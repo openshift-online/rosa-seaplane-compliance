@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reviewed infrastructure configuration exceptions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"const": 1},
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "account", "region", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {"const": "all"},
+          "region": {"const": "global"},
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "repository", "name", "rule", "expires", "rationale", "source-reference"],
+              "properties": {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+                "repository": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+                "name": {"type": "string", "minLength": 1, "maxLength": 400},
+                "rule": {
+                  "enum": ["iac.provider-lock", "iac.workload-privilege", "iac.host-access",
+                           "iac.wildcard-permission", "iac.service-transport", "iac.database-transport",
+                           "iac.pre-merge-gate", "iac.pre-merge-result"]
+                },
+                "expires": {"type": "string", "format": "date"},
+                "rationale": {"type": "string", "minLength": 1},
+                "source-reference": {"type": "string", "minLength": 1}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+id: vpc-traffic-rules
+title: VPC traffic rules and gateway endpoint routes
+kind: state
+targets: accounts
+account: regional
+frequency: daily
+requirements:
+- id: KSI-CNA-MAT
+  why: Checks declared VPC-to-gateway-endpoint route configuration.
+- id: KSI-CNA-RNT
+  why: Detects open default security groups and unrestricted all-protocol internet egress.
+- id: KSI-CNA-ULN
+  why: Detects full-access endpoint policies on declared gateway endpoint routes.
+description: Reads regional security groups, VPCs, gateway endpoints and route tables. Checks
+  default security groups, all-protocol internet egress, and declared endpoint routes and policies.
+limits:
+- Covers configured regions of the regional account. The route evidence covers named in-account VPC-to-gateway-endpoint TCP port 443 entries.
+- Route evidence establishes the configured route-table association. It does not show workload reachability or packet filtering.
+- Per-port egress, complete route inventory reconciliation, RAM shares, HCP slot ACLs and VPC CNI network policies require additional evidence.
+rules:
+  vpc.open-default-group:
+    kind: violation
+    title: A default VPC security group contains ingress or egress rules
+    fix: Remove all rules from the VPC default security group and assign workloads to explicit groups.
+  vpc.unrestricted-egress:
+    kind: violation
+    title: A security group allows all protocols to every IPv4 or IPv6 destination
+    fix: Limit egress to the destination ranges, protocols and ports needed by the workload.
+  vpc.route-drift:
+    kind: violation
+    title: A gateway endpoint route differs from the approved action
+    fix: Update the gateway endpoint route-table associations to match the approved network path.
+  vpc.full-endpoint-access:
+    kind: violation
+    title: A gateway endpoint grants full access to the service
+    fix: Scope the endpoint policy to the principals, actions and resources that use the path.
+  vpc.evidence-unverified:
+    kind: incomplete
+    title: Regional VPC evidence could not be verified
+    fix: Verify baseline file access, EC2 inventory access and the named resources or endpoint policy.

@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Expected network paths and service-hop protections",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "scopes"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/scope"
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "region": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(?:-[a-z]+)+-[0-9]+$"
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "endpoint": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cidr"
+          ],
+          "properties": {
+            "cidr": {
+              "type": "string",
+              "pattern": "/[0-9]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "name"
+          ],
+          "properties": {
+            "account": {
+              "$ref": "#/$defs/name"
+            },
+            "type": {
+              "$ref": "#/$defs/name"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9. /:_@-]{0,255}$"
+            }
+          }
+        }
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "environment",
+        "account",
+        "region",
+        "entries"
+      ],
+      "properties": {
+        "environment": {
+          "$ref": "#/$defs/name"
+        },
+        "account": {
+          "$ref": "#/$defs/name"
+        },
+        "region": {
+          "$ref": "#/$defs/region"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "destination",
+        "protocol",
+        "action",
+        "source-reference"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "source": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "destination": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "protocol": {
+          "enum": [
+            "tcp",
+            "udp",
+            "icmp",
+            "icmpv6",
+            "all"
+          ]
+        },
+        "action": {
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "ports": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/port"
+            },
+            "to": {
+              "$ref": "#/$defs/port"
+            }
+          }
+        },
+        "protection": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transport",
+            "authentication"
+          ],
+          "properties": {
+            "transport": {
+              "enum": [
+                "tls",
+                "mtls",
+                "ipsec",
+                "plaintext",
+                "not-applicable"
+              ]
+            },
+            "authentication": {
+              "$ref": "#/$defs/name"
+            }
+          }
+        },
+        "source-reference": {
+          "type": "string",
+          "pattern": "^https://github[.]com/[^/]+/[^/]+/(blob/[0-9a-f]{40}/[^ ]+|issues/[0-9]+)$"
+        },
+        "expires": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "protocol": {
+                "enum": [
+                  "tcp",
+                  "udp"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ports"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "ports"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "allow"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "protection"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "protection"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

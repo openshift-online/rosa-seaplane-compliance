@@ -1,0 +1,44 @@
+{
+  "check": "sign-in-paths-restricted",
+  "target": "example",
+  "collected_at": "2026-01-02T00:00:00Z",
+  "platform": {
+    "repository": "example/platform",
+    "branch": "main",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "baseline": {
+    "repository": "example/records",
+    "branch": "main",
+    "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "path": "compliance/registers/identity-providers.yaml",
+    "blob": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "providers": [
+    {
+      "name": "example-identity",
+      "protocol": "saml",
+      "issuer": "https://id.example.invalid",
+      "audiences": [],
+      "approved": false
+    }
+  ],
+  "regions": [
+    {
+      "name": "sample-region",
+      "routes": [
+        {
+          "name": "log UI listener rule",
+          "service": "grafana",
+          "auth_before_forward": false,
+          "provider_approved": false,
+          "log_ui": true,
+          "log_access_restricted": false
+        }
+      ],
+      "missing_services": [],
+      "problems": []
+    }
+  ],
+  "problems": []
+}

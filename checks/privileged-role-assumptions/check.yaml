@@ -1,0 +1,39 @@
+id: privileged-role-assumptions
+title: Privileged role sessions
+kind: event
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-JIT
+  why: Verifies the approved access path and duration of observed privileged role sessions.
+- id: KSI-MLA-ALA
+  why: Attributes sessions for roles that read audit logs to stable caller identities.
+description: Reads successful role assumptions for privileged and declared audit-log roles over
+  the UTC day. Checks the caller and target against approved access paths and reconciles observed
+  sessions with role last-use metadata.
+limits:
+- Uses the current role and directly attached policy inventory. Historical policy changes, effective
+  permissions beyond that inventory, and service-linked roles require separate evidence.
+- Searches enabled regional identity endpoints and the global endpoint. A caller's copy of a
+  cross-account event can corroborate an otherwise unattributed principal.
+- A private baseline declares audit-log role IDs and exact role-and-actor approvals. The reader role
+  is excluded by its exact configured ARN.
+- A role can be used after the day its session began. The collector looks back up to 12 hours when
+  reconciling the last-use timestamp and assesses session rules only for the selected UTC day.
+rules:
+  privileged-session.path:
+    kind: violation
+    title: A privileged role session uses an unapproved access path
+    fix: Use the reviewed just-in-time or deployment path for this role.
+  privileged-session.duration:
+    kind: violation
+    title: A privileged role session exceeds one hour
+    fix: Reduce the duration of sessions issued for the role to at most one hour.
+  privileged-session.use-unverified:
+    kind: incomplete
+    title: Recorded role use has no corroborating session
+    fix: Verify event delivery for the relevant regional and global identity endpoints.
+  privileged-session.evidence-unverified:
+    kind: incomplete
+    title: Privileged role scope, session evidence, or its approval could not be established
+    fix: Verify the role inventory, private access-path declarations, and identity event reads.

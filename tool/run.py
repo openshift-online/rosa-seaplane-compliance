@@ -13,13 +13,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-import yaml
-
 from . import checks, day, environment
 from .evaluate import evaluate
 from .fedramp import ROOT
 
 PRECEDENCE = ["pass", "incomplete", "error", "fail"]
+
+
+def result_fields(result, *, coverage_complete):
+    return {
+        "result": result,
+        "verdict": result if result in ("pass", "fail") else "undetermined",
+        "evidence_coverage": "complete" if coverage_complete else "incomplete",
+    }
 
 
 def timestamp():
@@ -63,6 +69,8 @@ def target_result(root, tmp, check, target, env_name, date):
         env["RSC_DATE"] = date
     if target["account"]:
         env.update(AWS_PROFILE=f"rsc-{target['account']}-ro", RSC_ACCOUNT=target["account"])
+    if target.get("branch"):
+        env["RSC_BASE_REF"] = target["branch"]
     with (tempfile.TemporaryDirectory(dir=tmp) as scratch,
           tempfile.TemporaryFile(mode="w+", errors="replace") as stderr):
         collected = Path(scratch) / (key + ".json")
@@ -79,7 +87,7 @@ def target_result(root, tmp, check, target, env_name, date):
             collected.rename(evidence)
             kinds = {item["kind"] for item in denials}
             result = "fail" if "violation" in kinds else "incomplete" if denials else "pass"
-            return {"result": result, "denials": denials}
+            return {**result_fields(result, coverage_complete="incomplete" not in kinds), "denials": denials}
         except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
             stderr.seek(0)
             lines = stderr.read().splitlines()[-20:]
@@ -94,7 +102,7 @@ def target_result(root, tmp, check, target, env_name, date):
             # Keep parseable collector output with the diagnostics for errored targets.
             if collected.is_file() and not collected.is_symlink() and _valid_json(collected):
                 collected.rename(log.with_suffix(".json"))
-            return {"result": "error", "error": " ".join(reason.splitlines())[:500]}
+            return {**result_fields("error", coverage_complete=False), "error": " ".join(reason.splitlines())[:500]}
 
 
 def _valid_json(path):
@@ -111,6 +119,7 @@ def findings(record, catalog):
         if check["result"] == "pass":
             continue
         lines += [f"## {key}", ""]
+        lines += [f"Verdict: **{check['verdict']}** · Evidence coverage: **{check['evidence_coverage']}**", ""]
         if not check["targets"]:
             lines.append("Error: no configured targets.")
         for name, target in check["targets"].items():
@@ -152,19 +161,19 @@ def run(root, env, catalog, date):
         if any(runs.glob(f"*/{run_id}")):
             raise ValueError("a run with this start time already exists")
         versions = {"conftest": conftest_version()}
-        prowler = root / "checks/change-logging/prowler.yaml"
-        if prowler.exists():
-            versions["prowler"] = yaml.safe_load(prowler.read_text())["prowler-version"]
         record = dict(run_id=run_id, environment=env["name"], covers_date=date, started_at=started,
                       tools=versions, checks={})
         for key, check in catalog.items():
             results = {target["name"]: target_result(root, tmp, check, target, env["name"], date)
-                       for target in environment.targets(env, check["targets"])}
+                       for target in environment.targets(env, check["targets"], check.get("account"))}
             counts = Counter(t["result"] for t in results.values())
             result = max(counts, key=PRECEDENCE.index, default="error")
-            record["checks"][key] = dict(kind=check["kind"], result=result, targets=results)
-            print(f"{key:<24} {check['kind']:<6} {result:<12} " +
-                  " ".join(f"{s}={counts[s]}" for s in PRECEDENCE), flush=True)
+            targets_complete = sum(t["evidence_coverage"] == "complete" for t in results.values())
+            summary = result_fields(result, coverage_complete=bool(results) and targets_complete == len(results))
+            record["checks"][key] = dict(kind=check["kind"], **summary, targets=results)
+            print(f"{key:<24} {check['kind']:<6} verdict={summary['verdict']:<12} "
+                  f"evidence={summary['evidence_coverage']:<10} "
+                  f"({targets_complete}/{len(results)} targets complete, {counts['error']} errors)", flush=True)
         record["finished_at"] = timestamp()
         (tmp / "results.json").write_text(json.dumps(record, indent=2) + "\n")
         (tmp / "findings.md").write_text(findings(record, catalog))
@@ -190,8 +199,9 @@ def main():
         if args.check not in catalog:
             raise ValueError(f"unknown check {args.check}")
         catalog = {args.check: catalog[args.check]}
-    if not os.getenv("RSC_AWS_READY") and any(c["targets"] != "repos" and environment.targets(env, c["targets"])
-                                             for c in catalog.values()):
+    if not os.getenv("RSC_AWS_READY") and any(
+            c["targets"] != "repos" and environment.targets(env, c["targets"], c.get("account"))
+            for c in catalog.values()):
         command = [sys.executable, "-m", "tool", "run", "--env", args.env, "--date", date]
         if args.check:
             command.extend(["--check", args.check])

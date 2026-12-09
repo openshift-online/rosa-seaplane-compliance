@@ -30,7 +30,7 @@ managed-policies:
       - change-logging
   - arn: arn:aws:iam::aws:policy/job-function/ViewOnlyAccess
     needed-by:
-      - change-logging: resource inventory for configuration checks
+      - change-logging: trail and CloudWatch monitoring metadata
 
 # Permissions added explicitly, so the need is recorded even where a managed policy
 # above already grants it. Read-only actions only.
@@ -51,7 +51,7 @@ actions:
   - action: iam:GetAccessKeyLastUsed
     needed-by: long-term-key-use (cross-check each key's last use against the audit log)
   - action: iam:GetAccountSummary
-    needed-by: long-term-key-use (does the root user have any access key)
+    needed-by: long-term-key-use (root key presence), no-long-term-keys (root password and key presence)
   - action: codepipeline:ListPipelineExecutions
     needed-by: changes-deployed (did the latest pipeline execution succeed)
   - action: codepipeline:GetPipelineExecution
@@ -60,3 +60,22 @@ actions:
     needed-by: changes-deployed (is an execution in progress)
   - action: codepipeline:ListActionExecutions
     needed-by: changes-deployed (read the applied-commit output variable of the Apply step)
+
+# These actions are granted only on the exact log groups listed for each account
+# and region in the environment definition.
+log-query-actions:
+  - action: logs:StartQuery
+    needed-by: cluster-direct-writes, cluster-audit-security-events, gateway-request-authentication
+  - action: logs:GetQueryResults
+    needed-by: cluster-direct-writes, cluster-audit-security-events, gateway-request-authentication
+
+# The central account's read-only role may assume the archive reader named in private runtime configuration.
+audit-archive-assume-role:
+  action: sts:AssumeRole
+  needed-by: audit-log-protection
+
+# Read one projected execution record by ID from the table configured for this account.
+zoa-execution-read:
+  action: dynamodb:GetItem
+  kms-action: kms:Decrypt
+  needed-by: cluster-direct-writes

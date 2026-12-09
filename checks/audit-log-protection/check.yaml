@@ -1,0 +1,44 @@
+id: audit-log-protection
+title: CloudTrail file and destination protection
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-MLA-OSM
+  why: Verifies protection settings and current recording for visible CloudTrail trails.
+- id: KSI-SVC-SIN
+  why: Checks audit file validation, S3 destination access protections, and encryption settings on configured CloudWatch log groups.
+description: Inventories CloudTrail trails visible in each configured account and region. Checks logging
+  state, file validation, S3 destination protections, and encryption settings on configured CloudWatch log groups.
+limits:
+- Includes organization and multi-region trails visible to the collection role. Unreadable destination settings leave affected evidence incomplete.
+- The configured organization archive's bucket settings are collected once under the central target. Account targets still verify the trails visible in each account.
+- Reads encryption and retention settings for configured CloudWatch log group destinations. Matching retention to approved limits and deciding which trails require a log group need a reviewed log-source inventory.
+- Inspects bucket-level public-access configuration, policy classification, and ACL grants. Account settings, access points and object ACLs require separate evidence.
+- CloudTrail uses S3-managed encryption for log deliveries when trail SSE-KMS is disabled. The check does not inspect individual S3 objects or their encryption metadata.
+- Object Lock, key policy and health, archive sharing, SCPs, and delivery freshness require separate evidence.
+rules:
+  audit-protection.trail-missing:
+    kind: violation
+    title: The region has no visible CloudTrail trail covering it
+    fix: Configure CloudTrail coverage for the region and confirm it is visible to the reader.
+  audit-protection.trail-stopped:
+    kind: violation
+    title: CloudTrail reports a stopped audit trail
+    fix: Restore logging on the affected trail and verify delivery.
+  audit-protection.validation-disabled:
+    kind: violation
+    title: CloudTrail log-file validation is disabled
+    fix: Enable log-file validation on the affected trail.
+  audit-protection.log-group-key-missing:
+    kind: violation
+    title: A CloudTrail log group lacks a KMS key association
+    fix: Associate the required KMS key with the configured CloudWatch log group.
+  audit-protection.public-bucket-setting:
+    kind: violation
+    title: A trail bucket has a public policy or a public ACL grant
+    fix: Remove broad access from the trail bucket and confirm its public-access protections.
+  audit-protection.evidence-unverified:
+    kind: incomplete
+    title: Audit log destination or configuration evidence could not be verified
+    fix: Verify scoped read access for the trail and its destinations.

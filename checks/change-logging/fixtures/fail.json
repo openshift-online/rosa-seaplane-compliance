@@ -1,46 +1,23 @@
 {
   "check": "change-logging",
-  "target": "regional",
-  "target_type": "aws_accounts",
-  "collection": {
-    "complete": true,
-    "source": "prowler",
-    "prowler_version": "5.52.0",
-    "required_checks": [
-      "cloudtrail_multi_region_enabled",
-      "cloudtrail_multi_region_enabled_logging_management_events",
-      "cloudwatch_log_metric_filter_and_alarm_for_cloudtrail_configuration_changes_enabled"
-    ],
-    "regions": [
-      "us-east-1"
-    ],
-    "generated_at": "2026-10-01T00:00:00Z"
-  },
-  "findings": [
+  "target": "example",
+  "collected_at": "2026-03-02T03:00:00Z",
+  "regions": [
     {
-      "check_id": "cloudtrail_multi_region_enabled",
-      "status": "FAIL",
       "region": "us-east-1",
-      "resource_type": "Other",
-      "resource_name": "<unknown>",
-      "detail": "No CloudTrail trails enabled with logging were found."
-    },
-    {
-      "check_id": "cloudtrail_multi_region_enabled_logging_management_events",
-      "status": "FAIL",
-      "region": "us-east-1",
-      "resource_type": "Other",
-      "resource_name": "<unknown>",
-      "detail": "No CloudTrail trails enabled and logging management events were found."
-    },
-    {
-      "check_id": "cloudwatch_log_metric_filter_and_alarm_for_cloudtrail_configuration_changes_enabled",
-      "status": "FAIL",
-      "region": "us-east-1",
-      "resource_type": "Other",
-      "resource_name": "<unknown>",
-      "detail": "No CloudWatch log groups found with metric filters or alarms associated."
+      "trails": [
+        {
+          "name": "example-trail",
+          "organization": true,
+          "logging": true,
+          "management_writes": true,
+          "problems": [],
+          "monitoring": {
+            "configured": false,
+            "detail": "the trail has no CloudWatch Logs destination"
+          }
+        }
+      ]
     }
-  ],
-  "collected_at": "2026-10-01T00:00:00Z"
+  ]
 }

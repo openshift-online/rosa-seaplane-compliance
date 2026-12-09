@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from collectors.aws import iam
 from collectors.aws.client import Aws
-from collectors.runtime import run
+from collectors.runtime import CollectionError, mask_account_ids, run
 from lib.day_window import fmt
 
 
@@ -17,14 +17,29 @@ def collect(target):
     raw = iam.credential_report(aws, tries=int(os.getenv("RSC_CREDENTIAL_REPORT_TRIES", "20")),
                                 wait=float(os.getenv("RSC_CREDENTIAL_REPORT_SLEEP", "3")))
     principals = iam.credential_report_principals(raw)
-    collected_at = fmt(datetime.now(timezone.utc))
+    collection = {"source": "iam-credential-report", "complete": True, "principals_observed": len(principals)}
+    if isinstance(raw.get("GeneratedTime"), str):
+        collection["generated_at"] = raw["GeneratedTime"]
+
+    # The credential report can return not_supported for the root password.
+    root = next(principal for principal in principals if principal["principal_type"] == "root")
+    try:
+        summary = iam.account_summary(aws)
+    except CollectionError as error:
+        collection["root_summary_error"] = mask_account_ids(str(error))
+    else:
+        for key, field in (("AccountPasswordPresent", "console_password_enabled"),
+                           ("AccountAccessKeysPresent", "access_key_present")):
+            value = summary.get(key)
+            if type(value) is int and value >= 0:
+                root[field] = value > 0
+
     return {
         "check": os.environ["RSC_CHECK"],
         "target": target,
         "target_type": "aws-account",
-        "collected_at": collected_at,
-        "collection": {"source": "iam-credential-report", "complete": True,
-                       "generated_at": str(raw.get("GeneratedTime") or collected_at)},
+        "collected_at": fmt(datetime.now(timezone.utc)),
+        "collection": collection,
         "principals": principals,
     }
 

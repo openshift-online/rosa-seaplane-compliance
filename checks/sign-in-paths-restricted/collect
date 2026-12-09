@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Read deployed identity providers and UI sign-in paths."""
+
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.sign_in_paths import account_federation, region_state
+from collectors.github.commits import Gh, GhError
+from collectors.github.source_tree import pinned_source
+from collectors.github.ui_baseline import load, select
+from collectors.runtime import CollectionError, run
+from collectors.ui_authentication import INPUT_FILE, ui_inputs
+from lib.day_window import fmt
+from tool import environment
+
+
+def expected_inputs(gh, config, evidence):
+    deployment = config["deployment"]
+    if not deployment:
+        return {}
+    repository = deployment["repository"]
+    expected = {}
+    try:
+        with pinned_source(repository, deployment["branch"], gh) as (branch, revision, source):
+            evidence["platform"] = {"repository": repository, "branch": branch, "revision": revision}
+            for region in config["regions"]:
+                try:
+                    path = source / "deploy" / config["name"] / region / INPUT_FILE
+                    expected[region] = ui_inputs(json.loads(path.read_text()))
+                except (CollectionError, OSError, ValueError, AttributeError):
+                    continue
+    except (CollectionError, GhError, OSError, subprocess.SubprocessError):
+        pass
+    return expected
+
+
+def collect(target):
+    config = environment.load()
+    evidence = {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+                "platform": None, "baseline": None, "providers": [], "regions": [], "problems": []}
+    gh = Gh()
+    aws = Aws(os.environ["AWS_PROFILE"])
+    baseline = load(gh, config, target)
+    if baseline:
+        evidence["baseline"] = baseline["provenance"]
+    evidence["providers"] = account_federation(aws, baseline, evidence["problems"])
+    records = select(baseline, ("region", "issuer", "client-id"), "log-client")
+    expected = expected_inputs(gh, config, evidence)
+    evidence["regions"] = [region_state(aws, region, expected.get(region), target == "regional", records)
+                           for region in config["regions"]]
+    return evidence
+
+
+if __name__ == "__main__":
+    run(collect)

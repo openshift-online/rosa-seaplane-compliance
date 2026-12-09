@@ -6,39 +6,23 @@ frequency: daily
 requirements:
 - id: KSI-CMT-LMC
   why: Verifies audit logging in each checked AWS region and alarm configuration for changes to the trail.
-description: Prowler checks that a multi-region trail records management write events and that CloudWatch
-  has a filter and alarm for changes to logging. Missing or inconclusive results count as incomplete.
+description: Reads CloudTrail status and event selectors in each configured region. Checks that an
+  active multi-region trail records management writes and that its CloudWatch Logs destination has
+  a trail-change metric filter with an enabled alarm on the same metric.
 limits:
-- An organization trail visible to the account can satisfy the logging check.
-- Coverage is limited to the selected accounts, regions and pinned Prowler checks.
-- The check verifies the alarm configuration. Delivery, recipients, response and alerts for other changes
-  are outside its scope.
-- CloudWatch delivery freshness, object-level data events and resource configuration history are outside scope.
+- An organization trail visible to the account can satisfy logging coverage. A log group owned by another account needs evidence from its owner.
+- The filter must cover CreateTrail, UpdateTrail, DeleteTrail, StartLogging and StopLogging. The check recognizes a literal event-name disjunction with an optional CloudTrail event-source guard.
+- The check matches standard alarms on undimensioned metrics. Notification delivery, alarm thresholds, CloudWatch delivery freshness, object-level data events and resource configuration history require separate evidence.
 rules:
-  change-logging.collection-incomplete:
-    kind: incomplete
-    title: The Prowler collection was incomplete
-    fix: 'Re-run the collection and read the collector output: check the pinned Prowler version is installed
-      and the read-only profile can read the account.'
-  change-logging.check-no-result:
-    kind: incomplete
-    title: A required check left no result
-    fix: Prowler could not assess this check (usually a permission or API error listing the service).
-      Re-run and read the collector output. A check that did not run is never treated as passed.
-  change-logging.check-no-region-result:
-    kind: incomplete
-    title: A required check left no result for a region
-    fix: Re-run and confirm the read-only profile can read that region. A region with no result is never
-      treated as passed.
-  change-logging.check-failed:
+  change-logging.management-writes-missing:
     kind: violation
-    title: A change-logging check failed
-    fix: Fix what the check reports. Make sure a multi-region trail records management events in every
-      region, and create a metric filter and an alarm on changes to the logging itself (creating, updating
-      or deleting a trail, starting or stopping logging) on the log group the trail delivers to, with
-      a notification target.
-  change-logging.check-not-assessed:
+    title: No active multi-region trail records management writes
+    fix: Start an eligible multi-region trail and configure event selectors that record management writes.
+  change-logging.trail-change-alarm-missing:
+    kind: violation
+    title: The logging trail has no change alarm
+    fix: Configure CloudWatch Logs delivery and a trail-change metric filter, then enable an alarm on the filter's metric.
+  change-logging.evidence-unverified:
     kind: incomplete
-    title: A check could not be assessed
-    fix: Prowler returned a status other than pass or fail (for example MANUAL because it could not list
-      what it needed). Resolve the cause named in the message, then re-run.
+    title: Trail or alarm evidence could not be verified
+    fix: Verify the read role can inspect the trail, its selectors, metric filters and alarms. Obtain owner-side evidence for a cross-account destination.

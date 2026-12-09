@@ -1,0 +1,62 @@
+{
+  "check": "telemetry-ingest-restricted",
+  "target": "regional",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "register": {
+    "repository": "example/private-records",
+    "path": "compliance/registers/entry-points.yaml",
+    "branch": "main",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "problems": [],
+  "stages": [
+    {
+      "name": "example-region/gateway/default",
+      "routes": [
+        {
+          "kind": "metrics",
+          "observed": true,
+          "authenticated": true,
+          "writer_scope": {
+            "mode": "bounded",
+            "roles": [
+              "example-writer"
+            ]
+          },
+          "tenant_mapping": {
+            "mode": "fixed",
+            "tenant": "example-tenant"
+          },
+          "approved": [
+            {
+              "role": "example-writer",
+              "tenant": "example-tenant"
+            }
+          ]
+        },
+        {
+          "kind": "logs",
+          "observed": true,
+          "authenticated": true,
+          "writer_scope": {
+            "mode": "bounded",
+            "roles": [
+              "example-writer"
+            ]
+          },
+          "tenant_mapping": {
+            "mode": "fixed",
+            "tenant": "example-tenant"
+          },
+          "approved": [
+            {
+              "role": "example-writer",
+              "tenant": "example-tenant"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

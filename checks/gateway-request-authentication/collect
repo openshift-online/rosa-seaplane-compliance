@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import logs_insights
+from collectors.aws.client import Aws, AwsError
+from collectors.runtime import CollectionError, run
+from lib.day_window import configured_window, fmt, parse_time
+from tool import environment
+
+API = "regional-api"
+STAGE = "prod"  # REST stage name in both integration and stage.
+LOG_GROUP = "/aws/api-gateway/regional/prod/access"
+COUNTERS = ("requests", "integrated_requests", "missing_caller", "unclassified_requests",
+            "forbidden", "throttled", "server_errors")
+SUMMARY_QUERY = r'''fields coalesce(integrationLatency, "") as latency,
+        coalesce(userArn, "") as caller, coalesce(status, "") as response,
+        coalesce(errorType, "") as gateway_error
+| fields if(latency like /^[0-9]+$/, 1, 0) as integrated,
+         if(caller like /^arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:[^ ]+$/, 1, 0) as identified,
+         if((latency = "" or latency = "-") and response like /^[45][0-9]{2}$/
+            and gateway_error like /^[A-Z][A-Z_]+$/ and gateway_error not like /^INTEGRATION_/, 1, 0) as rejected
+| stats count(*) as requests, sum(integrated) as integrated_requests,
+        sum(if(integrated = 1 and identified = 0, 1, 0)) as missing_caller,
+        sum(if((integrated = 0 and rejected = 0) or response not like /^[1-5][0-9]{2}$/, 1, 0)) as unclassified_requests,
+        sum(if(response = "403", 1, 0)) as forbidden,
+        sum(if(response = "429", 1, 0)) as throttled,
+        sum(if(response like /^5[0-9]{2}$/, 1, 0)) as server_errors'''
+
+
+def read_access_logs(aws, region, window):
+    result = logs_insights.query(aws, region=region, log_group=LOG_GROUP, start=window["start"],
+                                end=window["end"], expression=SUMMARY_QUERY, aggregate=True)
+    rows = result["rows"]
+    matched = result["statistics"]["recordsMatched"]
+    if not rows and matched == 0:
+        return dict.fromkeys(COUNTERS, 0)
+    if len(rows) != 1:
+        raise CollectionError("expected one access-log summary")
+    try:
+        counts = {key: int(rows[0][key]) for key in COUNTERS}
+    except (KeyError, TypeError, ValueError):
+        raise CollectionError("the access-log summary has an invalid or missing count") from None
+    requests = counts["requests"]
+    if (requests != matched or any(not 0 <= count <= requests for count in counts.values())
+            or counts["missing_caller"] > counts["integrated_requests"]):
+        raise CollectionError("the access-log summary counts disagree")
+    return counts
+
+
+def read_request_count(aws, region, window):
+    result = aws.call("cloudwatch", "get-metric-statistics", "--region", region,
+                      "--namespace", "AWS/ApiGateway", "--metric-name", "Count",
+                      "--dimensions", f"Name=ApiName,Value={API}", f"Name=Stage,Value={STAGE}",
+                      "--start-time", window["start"], "--end-time", window["end"], "--period", "86400",
+                      "--statistics", "SampleCount", region=region)
+    points = result.get("Datapoints")
+    if not isinstance(points, list) or len(points) != 1 or not isinstance(points[0], dict):
+        raise CollectionError("one complete daily Count datapoint is required")
+    if parse_time(points[0].get("Timestamp")) != parse_time(window["start"]):
+        raise CollectionError("one complete daily Count datapoint is required")
+    count = points[0].get("SampleCount")
+    if type(count) not in (int, float) or not count >= 0 or not float(count).is_integer():
+        raise CollectionError("invalid gateway Count datapoint")
+    return int(count)
+
+
+def collect(target):
+    env = environment.load()
+    window = configured_window(os.getenv("RSC_DATE"))
+    account = next(a for a in env["accounts"] if a["name"] == target)
+    aws = Aws(os.environ["AWS_PROFILE"])
+    observations = []
+    for region in env["regions"]:
+        observation = {"region": region, "access_logs": None, "metric_count": None, "problems": []}
+        if LOG_GROUP not in account["log_query_groups"].get(region, []):
+            observation["problems"].append("access-log group is outside the configured query scope")
+        else:
+            try:
+                observation["access_logs"] = read_access_logs(aws, region, window)
+            except logs_insights.LogsInsightsError:
+                observation["problems"].append("Logs Insights query did not complete successfully")
+            except CollectionError as error:
+                observation["problems"].append(str(error))
+        try:
+            observation["metric_count"] = read_request_count(aws, region, window)
+        except (AwsError, ValueError):
+            observation["problems"].append("API Gateway Count metric could not be read")
+        except CollectionError as error:
+            observation["problems"].append(str(error))
+        observations.append(observation)
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+            "covers_date": window["covers_date"], "regions": observations}
+
+
+if __name__ == "__main__":
+    run(collect)

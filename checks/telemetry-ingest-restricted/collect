@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Read deployed telemetry ingestion routes and their reviewed writer assignments."""
+
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import telemetry
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import RegisterError, RegisterReader
+from collectors.runtime import run
+from lib.day_window import fmt
+from tool import aws_access, environment
+
+
+def collect_for(target, config, aws, gh, account_id):
+    evidence = {"check": "telemetry-ingest-restricted", "target": target,
+                "collected_at": fmt(datetime.now(timezone.utc)), "register": None, "stages": [], "problems": []}
+    caller = aws.call("sts", "get-caller-identity", "--region", config["regions"][0])
+    partition = caller["Arn"].split(":")[1]
+    if caller["Account"] != account_id:
+        evidence["problems"].append("the active account does not match the declared account")
+        return evidence
+
+    entries = []
+    try:
+        register = RegisterReader(gh, config["records"]).read("entry-points", environment=config["name"])
+    except RegisterError:
+        pass  # The policy needs this baseline where the deployed policy establishes a finite role bound.
+    else:
+        evidence["register"] = register["provenance"]
+        entries = [row for row in register["entries"] if row["resource"]["account"] == target
+                   and row["resource"]["type"] == "apigateway-rest"]
+    for region in config["regions"]:
+        approved = {row["resource"]["name"]: row.get("telemetry-writers") for row in entries
+                    if row["resource"]["region"] == region}
+        try:
+            evidence["stages"].extend(
+                telemetry.read_stages(aws, region, account_id, partition, approved, evidence["problems"]))
+        except (RuntimeError, AttributeError, KeyError, OSError, TypeError, ValueError):
+            evidence["problems"].append(f"{region}: the telemetry gateway inventory could not be read completely")
+    return evidence
+
+
+def collect(target):
+    config = environment.load()
+    accounts = aws_access.resolve_accounts(config, aws_access.snapshot_file(config))
+    return collect_for(target, config, Aws(os.environ["AWS_PROFILE"]), Gh(), accounts[target])
+
+
+if __name__ == "__main__":
+    run(collect)

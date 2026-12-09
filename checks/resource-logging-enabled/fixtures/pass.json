@@ -1,0 +1,44 @@
+{
+  "check": "resource-logging-enabled",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [
+    {
+      "region": "example",
+      "problems": [],
+      "missing_clusters": [],
+      "clusters": [
+        {
+          "name": "test",
+          "log_group": "/test/cluster",
+          "log_types": [
+            "api",
+            "audit",
+            "authenticator"
+          ],
+          "destination_exists": true
+        }
+      ],
+      "gateways": [
+        {
+          "name": "example-api",
+          "stage": "test",
+          "log_group": "/test/gateway",
+          "present": true,
+          "destination_exists": true,
+          "destination_matches": true,
+          "log_fields": [
+            "requestId",
+            "requestTime",
+            "resourcePath",
+            "httpMethod",
+            "userArn",
+            "status",
+            "integrationLatency",
+            "errorType"
+          ]
+        }
+      ]
+    }
+  ]
+}

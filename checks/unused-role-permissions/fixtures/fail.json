@@ -1,0 +1,26 @@
+{
+  "check": "unused-role-permissions",
+  "target": "example",
+  "collected_at": "2026-03-01T04:00:00Z",
+  "review_start": "2025-12-01T00:00:00Z",
+  "observed_until": "2026-03-01T00:00:00Z",
+  "records_verified": true,
+  "baseline": null,
+  "exceptions": [],
+  "analyzers": [],
+  "principals": [
+    {
+      "id": "AROAEXAMPLE",
+      "name": "example-role",
+      "kind": "role",
+      "created_at": "2025-06-01T00:00:00Z",
+      "status": "reported",
+      "problem": null,
+      "report": {
+        "completed_at": "2026-03-01T04:00:01Z",
+        "services": [{"name": "example-service", "last_access": null}]
+      }
+    }
+  ],
+  "problems": []
+}

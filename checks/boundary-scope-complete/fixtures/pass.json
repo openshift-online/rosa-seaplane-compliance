@@ -1,0 +1,45 @@
+{
+  "check": "boundary-scope-complete",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "problems": [],
+  "account_matches_snapshot": true,
+  "declared_regions": [
+    "us-east-1"
+  ],
+  "declared_pipelines": [
+    "example-pipeline"
+  ],
+  "region_status": [
+    {
+      "name": "us-east-1",
+      "opt_in": "opt-in-not-required"
+    },
+    {
+      "name": "us-west-2",
+      "opt_in": "opt-in-not-required"
+    }
+  ],
+  "regions": [
+    {
+      "name": "us-east-1",
+      "declared_clusters": [
+        "example-cluster"
+      ],
+      "clusters": [
+        "example-cluster"
+      ],
+      "pipelines": [
+        "example-pipeline"
+      ],
+      "problems": []
+    },
+    {
+      "name": "us-west-2",
+      "declared_clusters": [],
+      "clusters": [],
+      "pipelines": [],
+      "problems": []
+    }
+  ]
+}

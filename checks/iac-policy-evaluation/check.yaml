@@ -1,0 +1,67 @@
+id: iac-policy-evaluation
+title: Infrastructure policy on intended configuration
+kind: state
+targets: repos
+frequency: daily
+requirements:
+- id: KSI-CNA-DFP
+  why: Evaluates workload security settings, permissions, and transport defaults declared in infrastructure code.
+- id: KSI-MLA-EVC
+  why: Records intended infrastructure settings and associated pre-merge validation at immutable revisions.
+- id: KSI-SVC-VCM
+  why: Evaluates required configuration controls before changes reach an environment.
+- id: KSI-SVC-VRI
+  why: Checks recorded provider versions, package checksums, and deployment manifest settings.
+description: Parses pinned infrastructure inputs, renders deployment manifests and evaluates locked providers,
+  workload privileges, wildcard permissions, and declared transport. Verifies that policy evaluation is required
+  on the assessed branch and reads the pre-merge validation of infrastructure changes.
+limits:
+- The render represents intended configuration. Deployment outputs needed to render names use synthetic values.
+  Runtime secret values and live cluster configuration are outside this check.
+- Reads checked-in infrastructure roots and provider lock files. A syntactically valid lock checksum records
+  expected provider content. Verifying provider installation against the lock remains part of CI.
+- Only locally renderable, vendored charts and local manifest operands are evaluated. Unsupported or failed
+  render inputs leave evidence incomplete. Collection executes neither provisioning nor checked-in scripts.
+- Application chart references are rendered at the selected source Git revision with their declared values.
+  The source repository is also assessed for required pre-merge validation.
+- Transport coverage includes declared plaintext in-cluster service URLs and explicit PostgreSQL connection strings.
+- Uses the latest available completed UTC day for recent merge validation, current required contexts, and
+  results submitted on the merged change's head revision before merge. The policy context is ci/prow/iac-policy-evaluation.
+- Exact, time-bound exceptions may be read from the private iac-exceptions register.
+rules:
+  iac.provider-lock:
+    kind: violation
+    title: A provider lacks an exact version or recorded package checksum
+    fix: Commit the provider lock file for the applicable root and verify it during provider installation.
+  iac.workload-privilege:
+    kind: violation
+    title: A rendered container retains elevated privileges
+    fix: Remove privileged mode and explicit root execution and set allowPrivilegeEscalation to false.
+  iac.host-access:
+    kind: violation
+    title: A rendered workload has host access
+    fix: Remove host namespace sharing, host ports or hostPath volumes, or document a specific reviewed exception.
+  iac.wildcard-permission:
+    kind: violation
+    title: A rendered authorization role grants wildcard permissions
+    fix: Narrow the role to explicit APIs, resources, verbs, and URLs.
+  iac.service-transport:
+    kind: violation
+    title: A declared in-cluster connection uses plaintext
+    fix: Configure TLS and server identity verification on the connection.
+  iac.database-transport:
+    kind: violation
+    title: A PostgreSQL connection lacks full server identity verification
+    fix: Set sslmode to verify-full and distribute the issuing CA to the client.
+  iac.pre-merge-gate:
+    kind: violation
+    title: Infrastructure policy validation is missing from the required merge gates
+    fix: Require the render, validation, and infrastructure policy contexts on the deployment branch before merge.
+  iac.pre-merge-result:
+    kind: violation
+    title: An infrastructure merge lacks a successful pre-merge validation result
+    fix: Run and require the validation on the change's final revision before merge.
+  iac.evidence-unverified:
+    kind: incomplete
+    title: A source, render, or validation result could not be verified
+    fix: Verify repository and check-run read access, complete the source inventory, and reproduce the affected local render.

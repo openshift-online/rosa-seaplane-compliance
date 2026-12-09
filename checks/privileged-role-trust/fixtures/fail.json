@@ -1,0 +1,14 @@
+{
+  "check": "privileged-role-trust",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "problems": [],
+  "roles": [
+    {
+      "name": "example-role",
+      "max_session_duration": 7200,
+      "wildcard_trust": "unconditional",
+      "problems": []
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+id: privileged-role-trust
+title: Trust and session settings of administrator roles
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-JIT
+  why: Checks configured session duration and assume-role trust for roles with broad IAM permissions.
+description: Reads IAM trust and maximum session duration for roles with broad direct grants and for
+  ZOA elevated break-glass roles. Checks for wildcard trust and verifies that ZOA elevated roles
+  trust their corresponding Lambda execution role.
+limits:
+- Covers broad, all-resource identity grants, including grants with action exclusions. AWS service-linked roles and other ways of becoming privileged require separate evidence.
+- Conditions, permissions boundaries and identity-policy explicit denies can make privilege classification incomplete. Effective-permissions evaluation requires the complete set of applicable IAM controls.
+- Maximum session duration is a property of the role configuration. Observed session lengths require separate evidence.
+- The approved broker and pipeline paths, SourceIdentity and ticket attribution, and exception expiry require a private baseline.
+rules:
+  privileged-trust.session-duration:
+    kind: violation
+    title: A privileged role allows sessions longer than one hour
+    fix: Set the role's maximum session duration to one hour.
+  privileged-trust.wildcard-principal:
+    kind: violation
+    title: A privileged role has an unconditional wildcard IAM trust grant
+    fix: Restrict the role's assume-role trust to the approved principals.
+  privileged-trust.zoa-lambda-principal:
+    kind: violation
+    title: A ZOA elevated role has unexpected assume-role trust
+    fix: Reconcile the deployed trust with the same-account ZOA Lambda execution role declared by the platform Terraform.
+  privileged-trust.conditioned-wildcard:
+    kind: incomplete
+    title: A privileged role's wildcard trust requires review
+    fix: Review the applicable trust policy conditions and explicit denies against the approved access path.
+  privileged-trust.evidence-unverified:
+    kind: incomplete
+    title: Privileged role or trust evidence could not be assessed
+    fix: Verify IAM policy, role trust and session setting evidence for the affected role.

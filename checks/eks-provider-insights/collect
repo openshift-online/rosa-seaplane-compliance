@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws, AwsError
+from collectors.runtime import CollectionError, run
+from lib.day_window import fmt, parse_time
+from tool import environment
+
+
+CLUSTER_SUPPORT = {
+    "STANDARD_SUPPORT": "standard",
+    "EXTENDED_SUPPORT": "extended",
+    "UNSUPPORTED": "unsupported",
+    "standard-support": "standard",
+    "extended-support": "extended",
+    "unsupported": "unsupported",
+}
+INSIGHT_STATUS = {"PASSING": "passing", "WARNING": "warning", "ERROR": "error"}
+
+
+def observe(problems, name, read, default):
+    try:
+        return read()
+    except (AwsError, CollectionError, ValueError):
+        problems.append(f"could not read {name}")
+        return default
+
+
+def document(aws, region, operation, *args):
+    response = aws.call("eks", operation, *args, "--region", region, region=region)
+    if not isinstance(response, dict):
+        raise CollectionError(f"invalid response for {operation}")
+    return response
+
+
+def inventory(aws, region, operation, key, *args):
+    # The CLI consumes every page unless a paging limit is requested.
+    response = document(aws, region, operation, *args)
+    rows = response.get(key)
+    if not isinstance(rows, list) or response.get("NextToken") or response.get("nextToken"):
+        raise CollectionError(f"missing or partial inventory for {operation}")
+    return rows
+
+
+def identity_list(rows):
+    if any(not isinstance(value, str) or not value for value in rows) or len(set(rows)) != len(rows):
+        raise CollectionError("invalid or duplicate inventory item")
+    return sorted(rows)
+
+
+def matching_object(response, key, identity_key, identity):
+    value = response.get(key)
+    if not isinstance(value, dict) or value.get(identity_key) != identity:
+        raise CollectionError(f"response did not identify the expected {key}")
+    return value
+
+
+def timestamp(value):
+    if type(value) not in (str, int, float):
+        return None
+    try:
+        return fmt(parse_time(value))
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def versions(aws, region):
+    rows = inventory(aws, region, "describe-cluster-versions", "clusterVersions", "--include-all")
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("clusterVersion"), str):
+            raise CollectionError("invalid cluster version entry")
+        version = row["clusterVersion"]
+        status = row.get("versionStatus", row.get("status"))
+        normalized = CLUSTER_SUPPORT.get(status, "unknown") if isinstance(status, str) else "unknown"
+        if version in result and result[version] != normalized:
+            raise CollectionError("conflicting cluster version entries")
+        result[version] = normalized
+    return result
+
+
+def read_insight(aws, region, cluster, insight_id, name):
+    response = document(aws, region, "describe-insight", "--cluster-name", cluster, "--id", insight_id)
+    detail = matching_object(response, "insight", "id", insight_id)
+    status = detail.get("insightStatus")
+    status = status.get("status") if isinstance(status, dict) else None
+    return {
+        "name": name,
+        "id": insight_id,
+        "status": INSIGHT_STATUS.get(status, "unknown") if isinstance(status, str) else "unknown",
+        "refreshed_at": timestamp(detail.get("lastRefreshTime")),
+        "transitioned_at": timestamp(detail.get("lastTransitionTime")),
+    }
+
+
+def read_insights(aws, region, cluster, problems):
+    observations = []
+    rows = inventory(aws, region, "list-insights", "insights", "--cluster-name", cluster)
+    seen = set()
+    for row in rows:
+        insight_id = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(insight_id, str) or not insight_id or insight_id in seen:
+            problems.append("insight inventory contains an invalid or duplicate ID")
+            continue
+        seen.add(insight_id)
+        name = row.get("name")
+        if not isinstance(name, str) or not name:
+            name = insight_id
+        detail = observe(problems, f"details for insight {name} ({insight_id})",
+                         lambda: read_insight(aws, region, cluster, insight_id, name), None)
+        if detail is not None:
+            observations.append(detail)
+    return sorted(observations, key=lambda entry: entry["id"])
+
+
+def addon_support(aws, region, name, version, kubernetes, platform):
+    rows = inventory(aws, region, "describe-addon-versions", "addons", "--addon-name", name,
+                     "--kubernetes-version", kubernetes)
+    unknown = False
+    for addon in rows:
+        if not isinstance(addon, dict) or addon.get("addonName") != name:
+            raise CollectionError("unexpected add-on compatibility record")
+        candidates = addon.get("addonVersions")
+        if not isinstance(candidates, list):
+            raise CollectionError("incomplete add-on version catalogue")
+        for candidate in candidates:
+            if not isinstance(candidate, dict) or not isinstance(candidate.get("addonVersion"), str):
+                raise CollectionError("invalid add-on version record")
+            if candidate["addonVersion"] != version:
+                continue
+            compatibilities = candidate.get("compatibilities")
+            if not isinstance(compatibilities, list):
+                unknown = True
+                continue
+            for compatibility in compatibilities:
+                if not isinstance(compatibility, dict) or not isinstance(compatibility.get("clusterVersion"), str):
+                    unknown = True
+                    continue
+                if compatibility["clusterVersion"] != kubernetes:
+                    continue
+                platforms = compatibility.get("platformVersions")
+                if not isinstance(platforms, list) or not platforms or any(not isinstance(p, str) for p in platforms):
+                    unknown = True
+                elif "*" in platforms or platform in platforms:
+                    return "supported"
+    return "unknown" if unknown else "unsupported"
+
+
+def read_addons(aws, region, cluster, kubernetes, platform, problems):
+    observations = []
+    names = identity_list(inventory(aws, region, "list-addons", "addons", "--cluster-name", cluster))
+    for name in names:
+        result = {"name": name, "version": None, "support": "unknown"}
+        observations.append(result)
+        detail = observe(problems, f"installed version of {name}", lambda: matching_object(
+            document(aws, region, "describe-addon", "--cluster-name", cluster, "--addon-name", name),
+            "addon", "addonName", name), {})
+        version = detail.get("addonVersion")
+        if isinstance(version, str) and version:
+            result["version"] = version
+            if kubernetes and platform:
+                result["support"] = observe(problems, f"compatibility catalogue for {name}",
+                                            lambda: addon_support(aws, region, name, version, kubernetes, platform),
+                                            "unknown")
+    return observations
+
+
+def read_cluster(aws, region, name, catalogue):
+    problems = []
+    description = observe(problems, "cluster description", lambda: matching_object(
+        document(aws, region, "describe-cluster", "--name", name), "cluster", "name", name), {})
+    kubernetes = description.get("version")
+    kubernetes = kubernetes if isinstance(kubernetes, str) and kubernetes else None
+    platform = description.get("platformVersion")
+    platform = platform if isinstance(platform, str) and platform else None
+    insights = observe(problems, "insight inventory", lambda: read_insights(aws, region, name, problems), [])
+    addons = observe(problems, "installed add-on inventory",
+                     lambda: read_addons(aws, region, name, kubernetes, platform, problems), [])
+    return {"name": name, "version": kubernetes, "platform_version": platform,
+            "support": catalogue.get(kubernetes, "unknown"), "insights": insights,
+            "addons": addons, "problems": problems}
+
+
+def collect(target):
+    aws = Aws(os.environ["AWS_PROFILE"])
+    observations = []
+    for region in environment.load()["regions"]:
+        problems = []
+        names = observe(problems, "cluster inventory", lambda: identity_list(
+            inventory(aws, region, "list-clusters", "clusters")), [])
+        catalogue = observe(problems, "Kubernetes version catalogue", lambda: versions(aws, region), {}) if names else {}
+        observations.append({"region": region, "problems": problems,
+                             "clusters": [read_cluster(aws, region, name, catalogue) for name in names]})
+    return {"check": os.environ["RSC_CHECK"], "target": target,
+            "collected_at": fmt(datetime.now(timezone.utc)), "regions": observations}
+
+
+if __name__ == "__main__":
+    run(collect)

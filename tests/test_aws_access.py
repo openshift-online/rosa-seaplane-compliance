@@ -90,6 +90,30 @@ class Config(unittest.TestCase):
         self.assertEqual(aws_access.admin_profile("regional"), "rsc-regional-admin")
         self.assertEqual(aws_access.readonly_profile("management-mc01"), "rsc-management-mc01-ro")
 
+    def test_only_one_archive_profile_uses_the_central_read_only_credentials(self):
+        role = f"arn:aws:iam::{MC02}:role/archive-reader"
+        archive = aws_access.audit_archive({
+            "RSC_AUDIT_ARCHIVE_ROLE_ARN": role, "RSC_AUDIT_ARCHIVE_BUCKET": "example-log-archive",
+        })
+        env = environment.load("integration", {})
+        accounts = {"central": CENTRAL, "regional": REGIONAL, "management-mc01": MC01}
+        config = aws_access.config_text(env, accounts, Path("/seaplane"), archive)
+        self.assertEqual(archive["owner"], MC02)
+        self.assertIn(f"[profile rsc-audit-archive]\nrole_arn = {role}\n"
+                      "source_profile = rsc-central-ro\n", config)
+        self.assertEqual(config.count("audit-archive"), 1)
+        self.assertNotIn("audit-archive", self.text())
+
+    def test_archive_settings_require_both_a_bucket_and_a_single_role(self):
+        self.assertIsNone(aws_access.audit_archive({}))
+        with self.assertRaises(aws_access.AccessError):
+            aws_access.audit_archive({"RSC_AUDIT_ARCHIVE_BUCKET": "example-log-archive"})
+        with self.assertRaises(aws_access.AccessError):
+            aws_access.audit_archive({
+                "RSC_AUDIT_ARCHIVE_ROLE_ARN": f"arn:aws:iam::{MC02}:role/*",
+                "RSC_AUDIT_ARCHIVE_BUCKET": "example-log-archive",
+            })
+
 
 class TemporaryEnvironment(unittest.TestCase):
     def setUp(self):

@@ -1,0 +1,27 @@
+id: dos-protection-settings
+title: Public endpoint denial-of-service protections
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-RNT
+  why: Verifies that exposed entry points have configured request-rate or managed protections.
+- id: KSI-CNA-RVP
+  why: Identifies exposed entry points that lack an enforced denial-of-service protection.
+description: Discovers public API stages, content distributions, and load balancers, including
+  cluster-created load balancers. Verifies that each has a request throttle, a blocking web rate
+  rule, managed denial-of-service protection, or an active reviewed exception.
+limits:
+- Covers enabled regions of the declared accounts and their global distributions.
+- Assesses deployed configuration. Protection under traffic requires separate evidence.
+- Unsupported rate rules, unreadable settings and uncertain custom domain mappings leave affected
+  observations incomplete unless another applicable protection is verified.
+rules:
+  dos.unprotected-entry-point:
+    kind: violation
+    title: A public entry point lacks a configured protection
+    fix: Configure an applicable request throttle, blocking rate rule or managed protection.
+  dos.evidence-unverified:
+    kind: incomplete
+    title: Public endpoint protection could not be verified
+    fix: Verify endpoint discovery, protection and exception evidence for the affected entry point.

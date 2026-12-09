@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Read regional AWS Config and GuardDuty coverage."""
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import eks
+from collectors.aws.client import Aws, AwsError
+from collectors.runtime import CollectionError, run
+from lib.day_window import fmt, utc_iso
+from tool import environment
+
+EKS_RESOURCE = "AWS::EKS::Cluster"
+READ_ERRORS = (AwsError, CollectionError, KeyError, TypeError, ValueError, AttributeError, OSError, OverflowError)
+
+
+def read(aws, region, service, action, *options):
+    result = aws.call(service, action, "--region", region, *options, region=region)
+    if not isinstance(result, dict):
+        raise CollectionError(f"invalid {action} response")
+    return result
+
+
+def entries(doc, field, kind):
+    result = doc.get(field)
+    if not isinstance(result, list) or any(type(row) is not kind for row in result) or doc.get("NextToken") or doc.get("nextToken"):
+        raise CollectionError(f"invalid or incomplete inventory for {field}")
+    return result
+
+
+def eks_in_scope(group):
+    mode = (group.get("recordingStrategy") or {}).get("useOnly")
+    if mode == "ALL_SUPPORTED_RESOURCE_TYPES" or (mode is None and group.get("allSupported") is True):
+        return True
+    if mode == "EXCLUSION_BY_RESOURCE_TYPES":
+        exclusion = entries(group["exclusionByResourceTypes"], "resourceTypes", str)
+        return EKS_RESOURCE not in exclusion
+    if mode in (None, "INCLUSION_BY_RESOURCE_TYPES"):
+        inclusion = entries(group, "resourceTypes", str)
+        return EKS_RESOURCE in inclusion
+    raise CollectionError("unrecognized AWS Config recording strategy")
+
+
+def config_state(aws, region, clusters, problems):
+    result = {"present": None, "recording": None, "last_status": None, "last_status_at": None,
+              "records_eks": None}
+    try:
+        # The unfiltered API returns the customer-managed recorder.
+        recorders = entries(read(aws, region, "configservice", "describe-configuration-recorders"),
+                            "ConfigurationRecorders", dict)
+        if len(recorders) > 1:
+            raise CollectionError("more than one customer-managed recorder")
+        result["present"] = bool(recorders)
+    except READ_ERRORS:
+        problems.append("customer-managed AWS Config recorder inventory could not be read")
+        return result
+    if not recorders:
+        return result
+    recorder = recorders[0]
+    if clusters:
+        try:
+            result["records_eks"] = eks_in_scope(recorder["recordingGroup"])
+        except READ_ERRORS:
+            problems.append("the recorder's EKS resource coverage could not be verified")
+    try:
+        statuses = entries(read(aws, region, "configservice", "describe-configuration-recorder-status",
+                                "--configuration-recorder-names", recorder["name"]), "ConfigurationRecordersStatus", dict)
+        if len(statuses) != 1 or statuses[0].get("name") != recorder["name"]:
+            raise CollectionError("missing status for the selected recorder")
+        status = statuses[0]
+        if type(status.get("recording")) is not bool:
+            raise CollectionError("invalid recorder recording flag")
+        result["recording"] = status["recording"]
+        if isinstance(status.get("lastStatus"), str):
+            result["last_status"] = status["lastStatus"].upper()
+        if status.get("lastStatusChangeTime") is not None:
+            result["last_status_at"] = utc_iso(status["lastStatusChangeTime"])
+    except READ_ERRORS:
+        problems.append("AWS Config recorder status could not be read")
+    return result
+
+
+def audit_enabled(detector):
+    features = entries(detector, "Features", dict) if "Features" in detector else []
+    values = {row.get("Status") for row in features if row.get("Name") == "EKS_AUDIT_LOGS"}
+    legacy = (detector.get("DataSources") or {}).get("Kubernetes") or {}
+    if "AuditLogs" in legacy:
+        values.add(legacy["AuditLogs"]["Status"])
+    if values == {"ENABLED"}:
+        return True
+    if values == {"DISABLED"}:
+        return False
+    raise CollectionError("missing or inconsistent EKS audit protection state")
+
+
+def guardduty_state(aws, region, clusters, problems):
+    result = {"enabled": None, "eks_audit_enabled": None}
+    try:
+        detectors = eks.unique_strings(entries(read(aws, region, "guardduty", "list-detectors"), "DetectorIds", str))
+        if not detectors:
+            result["enabled"] = False
+            return result
+        if len(detectors) != 1:
+            raise CollectionError("unexpected detector inventory")
+        detector = read(aws, region, "guardduty", "get-detector", "--detector-id", detectors[0])
+        if detector.get("Status") not in {"ENABLED", "DISABLED"}:
+            raise CollectionError("unrecognized detector status")
+        result["enabled"] = detector["Status"] == "ENABLED"
+    except READ_ERRORS:
+        problems.append("GuardDuty detector status could not be read")
+        return result
+    if clusters and result["enabled"]:
+        try:
+            result["eks_audit_enabled"] = audit_enabled(detector)
+        except READ_ERRORS:
+            problems.append("GuardDuty EKS audit protection status could not be verified")
+    return result
+
+
+def observe_region(aws, region):
+    problems = []
+    clusters = eks.observe(problems, "EKS cluster inventory", lambda: eks.list_clusters(aws, region), None)
+    return {
+        "region": region,
+        "eks_clusters": None if clusters is None else len(clusters),
+        "config": config_state(aws, region, clusters, problems),
+        "guardduty": guardduty_state(aws, region, clusters, problems),
+        "problems": problems,
+    }
+
+
+def collect(target):
+    env = environment.load()
+    aws = Aws(os.environ["AWS_PROFILE"])
+    observations = [observe_region(aws, region) for region in env["regions"]]
+    return {"check": os.environ["RSC_CHECK"], "target": target,
+            "collected_at": fmt(datetime.now(timezone.utc)), "regions": observations}
+
+
+if __name__ == "__main__":
+    run(collect)

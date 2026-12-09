@@ -1,0 +1,51 @@
+id: boundary-scope-complete
+title: AWS account, region, and deployment inventory
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-AAM
+  why: Reconciles the collector identity with the declared account snapshot and discovers deployed services in those accounts.
+- id: KSI-PIY-GIV
+  why: Compares live region availability, EKS clusters, and pipelines with the environment declarations.
+description: Verifies the configured account identity and discovers AWS regions, EKS clusters, and
+  CodePipeline pipelines. Reports undeclared deployable resources, undeclared explicit region opt-ins,
+  and missing declared targets.
+limits:
+- Account verification covers configured accounts. Discovery of all accounts in approved organization units and GitHub organization repositories requires separate evidence.
+- AWS default region availability is recorded as inventory. Region access controls, including AWS Organizations policies, require separate evidence.
+- Cluster declarations come from the EKS audit log groups in the environment. Pipelines use the environment's deployment inventory and may be found in any declared region for their account.
+- EKS and CodePipeline discovery covers enabled regions. Other resource types and reviews of approved boundary exclusions require separate evidence.
+rules:
+  boundary.account-mismatch:
+    kind: violation
+    title: The AWS identity belongs to a different account
+    fix: Reconcile the configured read-only profile with the account snapshot before collecting evidence.
+  boundary.region-undeclared:
+    kind: violation
+    title: An explicitly enabled AWS region is undeclared
+    fix: Reconcile the region opt-in with the approved environment scope.
+  boundary.region-unavailable:
+    kind: violation
+    title: A declared region is absent from the enabled region inventory
+    fix: Review the region's opt-in status and reconcile the deployment declarations.
+  boundary.cluster-undeclared:
+    kind: violation
+    title: An EKS cluster is absent from this account and region's cluster declarations
+    fix: Reconcile the cluster and its audit log group with the approved environment scope.
+  boundary.cluster-missing:
+    kind: violation
+    title: A declared EKS cluster is absent from the live inventory
+    fix: Review the cluster's deployment or update the environment declarations through the review process.
+  boundary.pipeline-undeclared:
+    kind: violation
+    title: A CodePipeline pipeline is outside the deployment declarations
+    fix: Reconcile the pipeline's name, account and region with the approved environment scope.
+  boundary.pipeline-missing:
+    kind: violation
+    title: A declared deployment pipeline is absent from the live inventory
+    fix: Review the pipeline's deployment or update the environment declarations through the review process.
+  boundary.evidence-unverified:
+    kind: incomplete
+    title: Boundary discovery evidence could not be verified
+    fix: Verify the account snapshot and read permissions for region, EKS and CodePipeline discovery.

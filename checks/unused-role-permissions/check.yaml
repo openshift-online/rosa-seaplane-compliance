@@ -1,0 +1,27 @@
+id: unused-role-permissions
+title: Unused service permissions
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-IAM-ELP
+  why: Detects granted service permissions without observed use over the review window.
+description: Reads service-level last-access reports for roles and users. Identifies currently granted
+  services without an observed attempt within 90 days and applies exact, time-bounded exceptions.
+limits:
+- The 90-day window ends four hours before collection to allow activity to appear in IAM reports.
+- Roles and users younger than the review window are recorded as too new for review. Service-linked
+  roles are managed by the provider and excluded.
+- The IAM report covers service-level attempted activity. It does not evaluate effective access,
+  distinguish successful attempts, or establish when each individual permission was granted.
+- Configured unused-access analyzers corroborate these observations. Missing or partial reports
+  remain incomplete.
+rules:
+  unused-permissions.service:
+    kind: violation
+    title: A granted service has no activity in the review window
+    fix: Remove the unused grant or record a reviewed, time-bounded exception.
+  unused-permissions.evidence-unverified:
+    kind: incomplete
+    title: Service activity or applicable exception evidence could not be collected
+    fix: Verify role and user inventory, report generation and pagination, and any configured activity records.

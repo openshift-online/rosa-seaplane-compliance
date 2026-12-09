@@ -1,0 +1,27 @@
+{
+  "check": "secret-and-key-rotation",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "keys_listed": 1,
+      "secrets_listed": 1,
+      "problems": [],
+      "keys": [
+        {
+          "id": "example-kms-key",
+          "enabled": true,
+          "next_rotation": "2026-04-01T00:00:00Z"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "example-secret",
+          "enabled": true,
+          "next_rotation": "2026-03-20T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "collected_at": "2026-03-02T03:00:00Z",
+  "target": "example",
+  "check": "security-services-enabled",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "eks_clusters": 1,
+      "config": {
+        "present": true,
+        "recording": true,
+        "last_status": "SUCCESS",
+        "last_status_at": "2026-03-02T01:00:00Z",
+        "records_eks": true
+      },
+      "guardduty": {
+        "enabled": true,
+        "eks_audit_enabled": true
+      },
+      "problems": []
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import iam_access
+from collectors.aws.client import Aws, AwsError
+from collectors.aws.iam_policy import READ_ERRORS
+from collectors.github.commits import Gh
+from collectors.github.registers import RegisterError, RegisterReader
+from collectors.runtime import CollectionError, run
+from lib.day_window import fmt, parse_time
+from tool import environment
+
+
+def build(aws, target, env, now, gh):
+    observed_until = now - iam_access.TRACKING_LAG
+    cutoff = observed_until - iam_access.REVIEW_WINDOW
+    principals, problems = iam_access.principals(aws)
+    evidence = {"check": "unused-role-permissions", "target": target, "collected_at": fmt(now),
+                "review_start": fmt(cutoff), "observed_until": fmt(observed_until),
+                "records_verified": True, "baseline": None, "exceptions": [], "analyzers": [],
+                "principals": [], "problems": problems}
+    if env.get("records"):
+        try:
+            baseline = RegisterReader(gh, env["records"]).read(
+                "iam-activity", environment=env["name"], optional=True)
+        except RegisterError:
+            evidence["records_verified"] = False
+            problems.append("the private IAM activity register could not be verified")
+        else:
+            if baseline:
+                evidence["baseline"] = baseline["provenance"]
+                evidence["exceptions"] = [
+                    {"id": row["id"], "principal_id": row["principal-id"], "service": row["service"],
+                     "starts": row["starts"], "expires": row["expires"], "reference": row["source-reference"]}
+                    for row in baseline["entries"]
+                    if row["account"] == target and row["kind"] == "unused-service-exception"
+                ]
+                for scope in baseline["scope"]:
+                    if scope["account"] == target:
+                        collect_analyzers(aws, scope.get("unused-access-analyzers", []), evidence)
+
+    def collect_principal(source):
+        principal = {key: source[key] for key in ("id", "name", "kind", "created_at")}
+        principal.update(report=None, problem=None)
+        if parse_time(source["created_at"]) > cutoff:
+            principal["status"] = "too-new"
+            return principal
+        try:
+            principal["report"] = iam_access.report(aws, source["arn"])
+        except CollectionError as error:
+            principal["problem"] = str(error)
+        except AwsError as error:
+            principal["problem"] = ("activity report API access was denied" if "AccessDenied" in str(error)
+                                    else "activity report API was unavailable")
+        except READ_ERRORS:
+            principal["problem"] = "activity report did not have usable service activity"
+        principal["status"] = "reported" if principal["report"] is not None else "unavailable"
+        return principal
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        evidence["principals"] = list(pool.map(collect_principal, principals))
+    return evidence
+
+
+def collect_analyzers(aws, arns, evidence):
+    if not arns:
+        return
+    try:
+        account = aws.call("sts", "get-caller-identity")["Account"]
+    except (*READ_ERRORS, KeyError):
+        evidence["problems"].append("analyzer account scope could not be verified")
+        return
+    for arn in arns:
+        try:
+            findings = iam_access.analyzer_findings(aws, arn, account)
+        except READ_ERRORS:
+            evidence["problems"].append("a configured unused-access analyzer could not be read completely")
+        else:
+            evidence["analyzers"].append({"id": arn, "findings": findings})
+
+
+def collect(target):
+    return build(Aws(os.environ["AWS_PROFILE"]), target, environment.load(), datetime.now(timezone.utc), Gh())
+
+
+if __name__ == "__main__":
+    run(collect)

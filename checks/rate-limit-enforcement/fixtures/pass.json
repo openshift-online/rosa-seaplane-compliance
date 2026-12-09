@@ -1,0 +1,38 @@
+{
+  "collected_at": "2026-03-02T03:00:00Z",
+  "covers_date": "2026-03-01",
+  "target": "example",
+  "check": "rate-limit-enforcement",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "rules": [
+        {
+          "name": "RateLimitFailOpenActive",
+          "health": "ok",
+          "state": "inactive"
+        },
+        {
+          "name": "RateLimitHighDenialRatio",
+          "health": "ok",
+          "state": "inactive"
+        },
+        {
+          "name": "RateLimitPodHighDenialRatio",
+          "health": "ok",
+          "state": "inactive"
+        }
+      ],
+      "expected_pods": 2,
+      "observed_pods": 2,
+      "missing_pods": 0,
+      "requests": 210,
+      "observed_firing": false,
+      "coverage_minutes": 1440,
+      "fail_open_seconds": 0,
+      "gateway_requests": 300,
+      "gateway_client_errors": 80,
+      "problems": []
+    }
+  ]
+}

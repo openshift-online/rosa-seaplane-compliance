@@ -8,7 +8,7 @@ requirements:
   why: Verifies that required validation ran on the changes actually merged.
 - id: KSI-CMT-LMC
   why: Records the approvals and status checks associated with each merge.
-description: For each PR merged to the default branch on the selected UTC day, checks independent approval
+description: For each PR merged to the assessed branch on the selected UTC day, checks independent approval
   and required statuses on its final commit. Self-merges and unsuccessful required checks are reported.
 limits:
 - Direct pushes are outside the PR history. Administrator bypass requires the organization audit log to distinguish

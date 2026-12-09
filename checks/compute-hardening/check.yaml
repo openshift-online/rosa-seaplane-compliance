@@ -1,0 +1,39 @@
+id: compute-hardening
+title: Compute instance and container hardening
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-DFP
+  why: Reviews effective instance metadata configuration and container isolation settings for deployed compute resources.
+description: Checks IMDSv2 settings on running instances and their deployed launch template revisions. Reviews the current and still-running ECS service revisions for privileged containers, shared host namespaces, and writable root filesystems.
+limits:
+- Coverage includes running instances and service revisions observed through AWS APIs in the configured regions.
+- Karpenter settings are read from generated launch templates when the referenced revisions exist. When EC2 confirms a revision is gone, the check records its retirement and evaluates the applied setting on each running Karpenter node. Unlaunched node classes require Kubernetes evidence.
+- A launch template that omits its token setting needs account- or image-level evidence to establish the inherited setting.
+- Standalone tasks, host daemon configuration and runtime changes require separate evidence. Findings use the baseline rules. Exceptions require a separate scoped approval.
+rules:
+  compute.inventory-incomplete:
+    kind: incomplete
+    title: Compute hardening evidence could not be verified
+    fix: Check that the account and region can read instance settings, referenced launch template versions and running service revisions, then rerun the check.
+  compute.instance-metadata-tokens-optional:
+    kind: violation
+    title: A running instance permits metadata requests without a token
+    fix: Require IMDSv2 on the running instance and verify the applied metadata options.
+  compute.launch-metadata-tokens-optional:
+    kind: violation
+    title: A deployed launch template version permits metadata requests without a token
+    fix: Require IMDSv2 in the launch configuration, then roll out the corrected revision to running instances.
+  compute.host-namespace:
+    kind: violation
+    title: A deployed workload requests a host namespace
+    fix: Set an isolated network, process or IPC mode on the workload definition and deploy the corrected revision.
+  compute.privileged-container:
+    kind: violation
+    title: A deployed workload defines a privileged container
+    fix: Remove privileged mode and grant only the capabilities the container requires.
+  compute.writable-container-root:
+    kind: violation
+    title: A deployed container has a writable root filesystem
+    fix: Make the container root filesystem read-only and use separate volumes for required write paths.

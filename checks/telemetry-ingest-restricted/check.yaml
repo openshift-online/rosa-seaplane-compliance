@@ -1,0 +1,36 @@
+id: telemetry-ingest-restricted
+title: Telemetry write access and tenant binding
+kind: state
+targets: accounts
+account: regional
+frequency: daily
+requirements:
+- id: KSI-MLA-OSM
+  why: Verifies the configured identity and tenant boundary for senders of operational evidence.
+- id: KSI-SVC-VCM
+  why: Checks deployed telemetry ingestion against reviewed writer assignments.
+description: Reads deployed metrics and log write routes to verify request authentication, a writer
+  allowlist and a tenant boundary enforced by the authenticated writer's identity.
+limits:
+- Covers both telemetry write routes in the configured regions of the regional account.
+- Uses the served stage export. Additional canary deployments and external authorizers require
+  separate evidence when their configuration cannot be established from the export.
+- Accepts fixed tenant routing on a non-proxy integration when every admitted writer is approved
+  for that tenant. Client-selected tenant forwarding violates the binding rule.
+rules:
+  telemetry.authentication-unrequired:
+    kind: violation
+    title: A telemetry write route permits an unauthenticated caller
+    fix: Require authenticated workload identity on the deployed write route.
+  telemetry.writer-scope-broad:
+    kind: violation
+    title: A telemetry write route grants access beyond approved writer roles
+    fix: Restrict the deployed resource policy to the approved writer identities.
+  telemetry.tenant-unbound:
+    kind: violation
+    title: A telemetry write route can forward without an approved identity-to-tenant binding
+    fix: Assign the tenant from the authenticated writer and replace any client-supplied tenant header.
+  telemetry.evidence-unverified:
+    kind: incomplete
+    title: Telemetry write-route protection could not be verified
+    fix: Verify the deployed stage policy, the configured tenant mapping and approved writer records.

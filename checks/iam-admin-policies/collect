@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.aws.iam_policy import inventory
+from collectors.runtime import run
+from lib.day_window import fmt
+
+
+def collect(target):
+    collected_at = fmt(datetime.now(timezone.utc))
+    evidence, _ = inventory(Aws(os.environ["AWS_PROFILE"]))
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": collected_at, **evidence}
+
+
+if __name__ == "__main__":
+    run(collect)

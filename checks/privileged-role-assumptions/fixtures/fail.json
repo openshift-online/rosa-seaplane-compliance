@@ -1,0 +1,41 @@
+{
+  "check": "privileged-role-assumptions",
+  "target": "example",
+  "collected_at": "2026-03-02T03:00:00Z",
+  "covers_date": "2026-03-01",
+  "window": {"start": "2026-03-01T00:00:00Z", "end": "2026-03-02T00:00:00Z"},
+  "scope_verified": true,
+  "baseline": {
+    "repository": "example/access-records",
+    "path": "compliance/registers/iam-activity.yaml",
+    "branch": "main",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "paths": [],
+  "roles": [
+    {
+      "id": "AROAEXAMPTARGET",
+      "name": "example-role",
+      "last_used_at": "2026-03-01T12:15:00Z",
+      "classified": true,
+      "problems": []
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "example-event",
+      "role_id": "AROAEXAMPTARGET",
+      "actor_id": "role:AROAEXAMPLEACTOR",
+      "region": "us-east-1",
+      "issued_at": "2026-03-01T12:00:00Z",
+      "expires_at": "2026-03-01T14:00:00Z",
+      "duration_seconds": 7200,
+      "duration_evidence": "expiration",
+      "role_verified": true,
+      "problems": []
+    }
+  ],
+  "scans": [{"region": "us-east-1", "problems": []}],
+  "problems": []
+}

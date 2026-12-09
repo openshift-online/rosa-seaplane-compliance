@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Read rate-limiter outcomes and corroborating API Gateway traffic."""
+import math
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws, AwsError
+from collectors.aws.gateway import discover_base_url, read_credentials
+from collectors.aws.metric_counts import read_gateway_count
+from collectors.prometheus import Metrics, MetricsError
+from collectors.runtime import CollectionError, run
+from lib.day_window import configured_window, fmt, parse_time
+from tool import environment
+
+API = "regional-api"
+SCOPE = 'cluster="regional",namespace="platform-api"'
+SCRAPE = SCOPE + ',service="platform-api"'
+COUNTER = f"ratelimit_requests_total{{{SCRAPE}}}"
+FAIL_OPEN = 'ratelimit_requests_total{' + SCRAPE + ',result="failure_mode_allowed"}'
+RULES = ("RateLimitFailOpenActive", "RateLimitHighDenialRatio", "RateLimitPodHighDenialRatio")
+DAY = "86400s"
+STEP = 60
+THRESHOLD_QUERY = f"((sum(rate({FAIL_OPEN}[5m])) or vector(0)) / sum(rate({COUNTER}[5m]))) > bool 0.20"
+EXPECTED_PODS = f'max by(pod)(max_over_time(kube_pod_status_phase{{{SCOPE},phase="Running"}}[{DAY}])) == 1'
+OBSERVED_PODS = f'max by(pod)(count_over_time({COUNTER}[{DAY}])) >= 2'
+HISTORICAL_ALERT = f'max(max_over_time(ALERTS{{alertname="{RULES[0]}",alertstate="firing"}}[{DAY}]))'
+ENABLED = f"ratelimit_middleware_enabled{{{SCRAPE}}}"
+DECISIONS = 'ratelimit_decisions_total{' + SCRAPE + ',outcome=~"ok|over_limit|failure_mode_allowed"}'
+DECISION_FAILURES = 'ratelimit_decisions_total{' + SCRAPE + ',outcome="failure_mode_allowed"}'
+BYPASSES = 'ratelimit_decisions_total{' + SCRAPE + ',outcome=~"disabled|missing_identity|exempt"}'
+ALL_OUTCOMES = ('ratelimit_decisions_total{' + SCRAPE
+                + ',outcome=~"ok|over_limit|failure_mode_allowed|disabled|missing_identity|exempt"}')
+RUNNING = f'max by(pod)(kube_pod_status_phase{{{SCOPE},phase="Running"}}) == 1'
+OBSERVED_MIDDLEWARE = (
+    f'(count by(pod)(count by(pod,outcome)(rate({ALL_OUTCOMES}[5m]))) == 6)'
+    f" and on(pod) (max by(pod)({ENABLED}) >= 0)"
+)
+DECISION_RATE = f"sum(rate({DECISIONS}[5m]))"
+STABLE_THRESHOLD_QUERY = (
+    f"(((sum(rate({DECISION_FAILURES}[5m])) / {DECISION_RATE}) > bool 0.20) and ({DECISION_RATE} > 0)"
+    f" or ({DECISION_RATE} == 0))"
+    f" and on() (count({RUNNING}) > 0)"
+    f" and on() ((count(({RUNNING}) unless on(pod) ({OBSERVED_MIDDLEWARE})) or vector(0)) == 0)"
+)
+
+
+class RegionalMetrics(Metrics):
+    def _get(self, path, params):
+        return super()._get(path, {"partial_response": "false", **params})
+
+    def alerting_rules(self):
+        return self._get("/api/v1/rules", {"type": "alert"})
+
+
+def scalar(rows):
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise CollectionError("expected one Prometheus result")
+    value = float(rows[0]["value"][1])
+    if not math.isfinite(value) or value < 0:
+        raise CollectionError("Prometheus returned an invalid counter value")
+    return value
+
+
+def pods(rows):
+    names = {row["metric"]["pod"] for row in rows}
+    if not all(isinstance(name, str) and name for name in names):
+        raise CollectionError("Prometheus returned an invalid pod identity")
+    return names
+
+
+def rule_states(payload):
+    groups = payload["groups"]
+    if not isinstance(groups, list) or not groups:
+        raise CollectionError("Thanos returned no rule groups")
+    matching = [rule for group in groups if group["name"] == "ratelimit" for rule in group["rules"]]
+    result = []
+    for name in RULES:
+        rules = [item for item in matching if item.get("name") == name]
+        if len(rules) > 1:
+            raise CollectionError("Thanos returned duplicate rate-limit rules")
+        if not rules:
+            result.append({"name": name, "health": "missing", "state": None})
+            continue
+        rule = rules[0]
+        result.append({"name": name, "health": rule.get("health") or "unknown",
+                       "state": rule.get("state")})
+    return result
+
+
+def threshold_history(rows, start, end):
+    """Measure sustained time above the platform rule's threshold at one-minute intervals."""
+    if len(rows) > 1:
+        raise CollectionError("expected one rate-limit ratio series")
+    points = rows[0]["values"] if rows else []
+    previous = None
+    began = None
+    observed = 0
+    longest = 0
+    for timestamp, raw in points:
+        timestamp, value = float(timestamp), float(raw)
+        if timestamp < start - 300 or timestamp >= end or (timestamp - start) % STEP or value not in (0, 1):
+            raise CollectionError("the threshold series contains an invalid UTC sample")
+        if previous is not None and timestamp <= previous:
+            raise CollectionError("the threshold series is unordered")
+        if value == 0:
+            began = None
+        elif began is None or timestamp - previous != STEP:
+            began = timestamp
+        if timestamp >= start:
+            observed += 1
+            if began is not None:
+                longest = max(longest, int(timestamp - began))
+        previous = timestamp
+    return observed, longest
+
+
+def observe_middleware(metrics, at):
+    """Read the fixed metric series when at least one API pod exposed them during the day."""
+    if not scalar(metrics.instant(f"count(count_over_time({ENABLED}[{DAY}]))", at)):
+        return None
+    counts = {}
+    rows = metrics.instant(f"sum by(outcome)(increase({BYPASSES}[{DAY}]))", at)
+    for row in rows:
+        outcome = row["metric"]["outcome"]
+        if outcome in counts:
+            raise CollectionError("duplicate rate-limit bypass outcome")
+        counts[outcome] = scalar([row])
+    if set(counts) != {"disabled", "missing_identity", "exempt"}:
+        raise CollectionError("the rate-limit bypass outcomes are incomplete")
+    disabled_pods = scalar(metrics.instant(
+        f"count(min by(pod)(min_over_time({ENABLED}[{DAY}])) == 0) or vector(0)", at))
+    if disabled_pods is None or not disabled_pods.is_integer():
+        raise CollectionError("the number of disabled limiter pods is unavailable")
+    return {"disabled_pods": int(disabled_pods), "bypasses": counts}
+
+
+def observe(metrics, window, evidence):
+    start, end = [int(parse_time(window[key]).timestamp()) for key in ("start", "end")]
+    at = end - 1
+    errors = evidence["problems"]
+    try:
+        evidence["rules"] = rule_states(metrics.alerting_rules())
+    except (MetricsError, CollectionError, KeyError, TypeError, AttributeError):
+        errors.append("rate-limit alerting rules could not be read")
+    try:
+        middleware = observe_middleware(metrics, at)
+        if middleware is not None:
+            evidence["middleware"] = middleware
+    except (MetricsError, CollectionError, KeyError, TypeError, ValueError, IndexError):
+        errors.append("limiter enablement or bypass outcomes could not be verified")
+    stable = "middleware" in evidence
+    counter = DECISIONS if stable else COUNTER
+    observed_pods = (f"count by(pod)(count by(pod,outcome)(count_over_time({ALL_OUTCOMES}[{DAY}]))) == 6"
+                     if stable else OBSERVED_PODS)
+    try:
+        expected = pods(metrics.instant(EXPECTED_PODS, at))
+        observed = pods(metrics.instant(observed_pods, at))
+        evidence["expected_pods"] = len(expected)
+        evidence["observed_pods"] = len(observed)
+        evidence["missing_pods"] = len(expected - observed)
+    except (MetricsError, CollectionError, KeyError, TypeError, AttributeError):
+        errors.append("per-pod rate-limit coverage could not be read")
+    try:
+        evidence["requests"] = scalar(metrics.instant(f"sum(increase({counter}[{DAY}]))", at))
+    except (MetricsError, CollectionError, KeyError, TypeError, ValueError, IndexError):
+        errors.append("rate-limit request counters could not be read")
+    try:
+        evidence["observed_firing"] = scalar(metrics.instant(HISTORICAL_ALERT, at)) == 1
+    except (MetricsError, CollectionError, KeyError, TypeError, ValueError, IndexError):
+        errors.append("fail-open alert history could not be read")
+    try:
+        rows = metrics.range(STABLE_THRESHOLD_QUERY if stable else THRESHOLD_QUERY, start - 300, end - STEP, STEP)
+        evidence["coverage_minutes"], evidence["fail_open_seconds"] = threshold_history(rows, start, end)
+    except (MetricsError, CollectionError, KeyError, TypeError, ValueError):
+        errors.append("fail-open sample history could not be read")
+
+
+def collect_region(aws, region, window, metrics_factory=RegionalMetrics):
+    evidence = {"region": region, "rules": [], "expected_pods": None, "observed_pods": None,
+                "missing_pods": None, "requests": None, "observed_firing": None,
+                "coverage_minutes": None, "fail_open_seconds": None, "gateway_requests": None,
+                "gateway_client_errors": None, "problems": []}
+    try:
+        metrics = metrics_factory(discover_base_url(aws, region), read_credentials(aws), region)
+    except (CollectionError, KeyError, TypeError, ValueError):
+        evidence["problems"].append("regional Thanos discovery or authentication failed")
+    else:
+        observe(metrics, window, evidence)
+    for metric, field in (("Count", "gateway_requests"), ("4XXError", "gateway_client_errors")):
+        try:
+            evidence[field] = read_gateway_count(aws, region, window, API, metric)
+        except (AwsError, CollectionError, ValueError):
+            evidence["problems"].append(f"API Gateway {metric} could not be read")
+    return evidence
+
+
+def collect(target):
+    window = configured_window(os.getenv("RSC_DATE"))
+    env = environment.load()
+    aws = Aws(os.environ["AWS_PROFILE"])
+    return {"check": os.environ["RSC_CHECK"], "target": target,
+            "collected_at": fmt(datetime.now(timezone.utc)), "covers_date": window["covers_date"],
+            "regions": [collect_region(aws, region, window) for region in env["regions"]]}
+
+
+if __name__ == "__main__":
+    run(collect)

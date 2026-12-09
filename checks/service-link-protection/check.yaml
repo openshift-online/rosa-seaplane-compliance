@@ -1,0 +1,27 @@
+id: service-link-protection
+title: TLS and authentication on service links
+kind: state
+targets: accounts
+account: regional
+frequency: daily
+requirements:
+- id: KSI-SVC-SIN
+  why: Checks the transport protection configured for each approved service link in scope.
+- id: KSI-SVC-VCM
+  why: Checks for AWS IAM authentication on approved API Gateway and DynamoDB links.
+description: Compares transport and authentication evidence with the approved protections on
+  inbound REST API links and declared VPC-to-gateway-endpoint links.
+limits:
+- Covers TCP port 443 links in configured regions of the regional account.
+- API Gateway evidence covers deployed frontend routes. Caller authorization, backend integrations and live reachability require separate evidence.
+- A DynamoDB gateway endpoint route establishes a service path. A universal endpoint-policy deny for insecure transport verifies TLS enforcement. An unconditional full-access policy leaves HTTP permitted at the endpoint-policy layer.
+- Load balancer targets, databases, caches and Kubernetes sender policies need additional collectors.
+rules:
+  service-link.protection-drift:
+    kind: violation
+    title: An approved service link is absent or has a different protection
+    fix: Restore the configured link and use the approved transport and authentication for that hop.
+  service-link.evidence-unverified:
+    kind: incomplete
+    title: Approved service link protections could not be verified
+    fix: Verify baseline file access and collect configuration evidence that establishes the link, TLS and authentication.

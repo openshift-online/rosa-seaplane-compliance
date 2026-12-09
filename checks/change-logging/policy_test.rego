@@ -1,117 +1,72 @@
-# change-logging. Input: one target collected by checks/change-logging/collect.
 package checks.change_logging
 
 import rego.v1
 
-mr := "cloudtrail_multi_region_enabled"
-
-me := "cloudtrail_multi_region_enabled_logging_management_events"
-
-al := "cloudwatch_log_metric_filter_and_alarm_for_cloudtrail_configuration_changes_enabled"
-
-finding(check, status) := {
-	"check_id": check,
-	"status": status,
-	"region": "us-east-1",
-	"resource_type": "AwsCloudTrailTrail",
-	"resource_name": "example-trail",
-	"detail": "example detail",
+trail := {
+	"name": "example-trail",
+	"organization": true,
+	"logging": true,
+	"management_writes": true,
+	"problems": [],
+	"monitoring": {"configured": true, "detail": "found filter and alarm"},
 }
 
-good_findings := [finding(mr, "PASS"), finding(me, "PASS"), finding(al, "PASS")]
+sample(trails) := {"check": "change-logging", "regions": [{"region": "us-east-1", "trails": trails}]}
 
-evidence(findings) := {
-	"check": "change-logging",
-	"target": "regional",
-	"collection": {"complete": true, "regions": ["us-east-1"]},
-	"findings": findings,
+test_known_good_trail_establishes_coverage_even_with_incomplete_alternative if {
+	unknown := object.union(trail, {"logging": null, "monitoring": {"configured": null, "detail": "read denied"}})
+	count(deny) == 0 with input as sample([unknown, trail])
 }
 
-without(check) := [f | some f in good_findings; f.check_id != check]
-
-test_all_required_checks_passing_is_a_pass if {
-	count(deny) == 0 with input as evidence(good_findings)
-}
-
-test_a_fail_is_denied_naming_target_check_and_resource if {
-	violations := deny with input as evidence([finding(mr, "FAIL"), finding(me, "PASS"), finding(al, "PASS")])
-	some msg in violations
-	contains(msg, "regional")
-	contains(msg, mr)
-	contains(msg, "example-trail")
-	contains(msg, "failed")
-}
-
-test_each_required_check_with_no_result_is_denied if {
-	every check in required_checks {
-		violations := deny with input as evidence(without(check))
-		some msg in violations
-		contains(msg, check)
-		contains(msg, "left no result")
+test_known_missing_or_stopped_trail_fails if {
+	every inventory in [[], [object.union(trail, {"logging": false})], [object.union(trail, {"management_writes": false})]] {
+		result := deny with input as sample(inventory)
+		count(result) == 1
+		some msg in result
+		endswith(msg, "[rule: change-logging.management-writes-missing]")
 	}
 }
 
-test_no_findings_at_all_is_denied_for_every_check if {
-	violations := deny with input as evidence([])
-	count(violations) == 3
+test_missing_alarm_is_a_violation_when_no_trail_could_satisfy_it if {
+	unmonitored := object.union(trail, {"monitoring": {"configured": false, "detail": "no filter"}})
+	stopped := object.union(trail, {"logging": false})
+	result := deny with input as sample([unmonitored, stopped])
+	count(result) == 1
+	some msg in result
+	endswith(msg, "[rule: change-logging.trail-change-alarm-missing]")
 }
 
-test_manual_is_not_a_pass if {
-	violations := deny with input as evidence([finding(mr, "PASS"), finding(me, "PASS"), finding(al, "MANUAL")])
-	some msg in violations
-	contains(msg, "could not be assessed")
-	contains(msg, "MANUAL")
+test_unreadable_alternative_alarm_leaves_coverage_incomplete if {
+	unmonitored := object.union(trail, {"monitoring": {"configured": false, "detail": "no filter"}})
+	unreadable := object.union(trail, {"monitoring": {"configured": null, "detail": "read denied"}})
+	result := deny with input as sample([unmonitored, unreadable])
+	count(result) == 1
+	some msg in result
+	endswith(msg, "[rule: change-logging.evidence-unverified]")
 }
 
-test_an_unknown_status_is_not_a_pass if {
-	violations := deny with input as evidence([finding(mr, "PASS"), finding(me, "MUTED"), finding(al, "PASS")])
-	some msg in violations
-	contains(msg, "could not be assessed")
+test_unreadable_selectors_are_incomplete if {
+	unknown := object.union(trail, {"management_writes": null, "problems": ["could not read selectors"]})
+	result := deny with input as sample([unknown])
+	count(result) == 1
+	some msg in result
+	endswith(msg, "[rule: change-logging.evidence-unverified]")
 }
 
-test_a_region_checked_without_a_result_is_denied if {
-	i := object.union(evidence(good_findings), {"collection": {"complete": true, "regions": ["us-east-1", "us-west-2"]}})
-	violations := deny with input as i
-	some msg in violations
-	contains(msg, "us-west-2")
-	contains(msg, "left no result for region")
+test_unreadable_inventory_is_incomplete if {
+	result := deny with input as sample(null)
+	count(result) == 1
+	some msg in result
+	endswith(msg, "[rule: change-logging.evidence-unverified]")
 }
 
-test_the_account_wide_alarm_check_needs_no_per_region_result if {
-	i := object.union(evidence(good_findings), {"collection": {"complete": true, "regions": ["us-east-1", "us-west-2"]}})
-	extra := [f | some f in good_findings; f.check_id in per_region_checks]
-	both := array.concat(extra, [finding(al, "PASS")])
-	west := [object.union(f, {"region": "us-west-2"}) | some f in extra]
-	count(deny) == 0 with input as object.union(i, {"findings": array.concat(both, west)})
+test_absent_regional_evidence_is_incomplete if {
+	result := deny with input as {"check": "change-logging"}
+	count(result) == 1
+	some msg in result
+	endswith(msg, "[rule: change-logging.evidence-unverified]")
 }
 
-test_incomplete_collection_is_denied_even_with_passing_findings if {
-	i := object.union(evidence(good_findings), {"collection": {"complete": false, "regions": ["us-east-1"]}})
-	violations := deny with input as i
-	some msg in violations
-	contains(msg, "incomplete")
-}
-
-test_missing_collection_block_is_denied if {
-	i := {"check": "change-logging", "target": "regional", "findings": good_findings}
-	violations := deny with input as i
-	some msg in violations
-	contains(msg, "incomplete")
-}
-
-test_a_failing_check_we_did_not_require_is_not_this_requirements_business if {
-	other := finding("some_other_check", "FAIL")
-	count(deny) == 0 with input as evidence(array.concat(good_findings, [other]))
-}
-
-test_ignores_other_ars_evidence if {
-	count(deny) == 0 with input as {
-		"check": "merge-gate-enforced",
-		"target": "regional",
-		"findings": [],
-	}
-}
-
-test_ignores_evidence_with_no_ar if {
-	count(deny) == 0 with input as {"findings": []}
+test_unrelated_evidence_is_ignored if {
+	count(deny) == 0 with input as {"check": "audit-log-protection", "regions": [{"region": "us-east-1", "trails": null}]}
 }

@@ -1,0 +1,14 @@
+{
+  "check": "resource-policy-exposure",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "problems": [],
+  "listed": 1,
+  "buckets": [
+    {
+      "name": "example-bucket-public",
+      "region": "us-east-1",
+      "policy_status": "public"
+    }
+  ]
+}

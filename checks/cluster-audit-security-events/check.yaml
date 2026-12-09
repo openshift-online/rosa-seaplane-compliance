@@ -1,0 +1,33 @@
+id: cluster-audit-security-events
+title: Kubernetes audit security events
+kind: event
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-MLA-EVC
+  why: Reviews observed admission and configuration activity with security consequences.
+- id: KSI-IAM-SNU
+  why: Detects authentication with legacy Secret-backed service account credentials.
+description: Reviews positive hourly EKS audit evidence and counts selected admission, access,
+  networking and legacy credential signals over the selected UTC day.
+limits:
+- Covers declared EKS audit groups. Admission and configuration counts use successful completed API responses.
+- Pod host access and external Service checks use the logged response fields. Binding reviews retain the audit ID, authenticated actor, target, resulting role and subjects and compare them with scoped approvals.
+- Temporary ZOA bindings require the matching execution and reviewed release's role rules, plus evidence that the role was created before the binding and deleted afterward.
+- HyperShift router reviews match the admitted exposure, HTTPS port, authenticated controller and owning control plane against the scoped publishing configuration.
+- The namespace controller's NetworkPolicy cleanup is verified against the deletion and completed finalization of the same namespace UID. Other policy deletions require review.
+- Conventional livez, readyz and healthz paths are excluded from the anonymous request review. Applying route, actor and exception decisions requires reviewed records.
+- The collector retains selected binding, Service and namespace lifecycle fields in private run evidence. It aggregates the other signals.
+rules:
+  cluster-audit.evidence-incomplete:
+    kind: incomplete
+    title: Cluster security audit evidence is incomplete
+    fix: Verify query permissions, audit logging, hourly delivery and the availability of the required audit fields.
+  cluster-audit.review-required:
+    kind: incomplete
+    title: Observed security events need authorization or exception review
+    fix: Reconcile the observed events with approved exceptions, actor scope and the applicable control policy.
+  cluster-audit.legacy-token:
+    kind: violation
+    title: Audit records show authentication with a legacy Secret-backed service account token
+    fix: Replace the legacy credential with a short-lived projected service account token or other approved workload identity.

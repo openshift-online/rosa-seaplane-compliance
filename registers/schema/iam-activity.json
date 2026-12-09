@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Privileged access paths and unused-service exceptions",
+  "type": "object",
+  "required": ["version", "scopes"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "scopes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["environment", "account", "region", "audit-log-roles", "entries"],
+        "additionalProperties": false,
+        "properties": {
+          "environment": {"$ref": "#/$defs/id"},
+          "account": {"$ref": "#/$defs/id"},
+          "region": {"const": "global"},
+          "audit-log-roles": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/role-id"}
+          },
+          "unused-access-analyzers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^arn:aws(?:-[a-z0-9-]+)?:access-analyzer:[a-z]{2}(?:-[a-z]+)+-[0-9]+:[0-9]{12}:analyzer/[A-Za-z0-9_.-]+$"
+            }
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "role-id": {"type": "string", "pattern": "^AROA[A-Z0-9]+$"},
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "entry": {
+      "type": "object",
+      "required": ["id", "kind", "starts", "expires", "source-reference"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["approved-session-path", "unused-service-exception"]},
+        "starts": {"$ref": "#/$defs/time"},
+        "expires": {"$ref": "#/$defs/time"},
+        "source-reference": {
+          "type": "string",
+          "pattern": "^https://github[.]com/[^/]+/[^/]+/(blob/[0-9a-f]{40}/[^ ]+|issues/[0-9]+|pull/[0-9]+)$"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["role-id", "actor-id", "path"],
+          "properties": {
+            "kind": {"const": "approved-session-path"},
+            "role-id": {"$ref": "#/$defs/role-id"},
+            "actor-id": {
+              "type": "string",
+              "maxLength": 512,
+              "pattern": "^(role:AROA[A-Z0-9]+|user:AIDA[A-Z0-9]+|federated:[^\\s]+|service:[a-z0-9.-]+)$"
+            },
+            "path": {"enum": ["just-in-time", "pipeline"]}
+          }
+        },
+        {
+          "required": ["principal-id", "service"],
+          "properties": {
+            "kind": {"const": "unused-service-exception"},
+            "principal-id": {"type": "string", "pattern": "^(AROA|AIDA)[A-Z0-9]+$"},
+            "service": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"}
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}

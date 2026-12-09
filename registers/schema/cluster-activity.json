@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Approved Kubernetes API activity",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"const": 1},
+    "scopes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scope"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "selector": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9._:/-]*$"},
+    "identity": {"type": "string", "maxLength": 512, "pattern": "^[A-Za-z0-9_@=,+./:-]+$"},
+    "timestamp": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "account", "region", "cluster", "entries"],
+      "properties": {
+        "environment": {"$ref": "#/$defs/name"},
+        "account": {"$ref": "#/$defs/name"},
+        "region": {"type": "string", "pattern": "^[a-z]{2}(?:-[a-z]+)+-[0-9]+$"},
+        "cluster": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["api-group", "resource", "subresource", "namespace"],
+      "properties": {
+        "api-group": {"$ref": "#/$defs/selector"},
+        "resource": {"$ref": "#/$defs/selector", "minLength": 1},
+        "subresource": {"$ref": "#/$defs/selector"},
+        "namespace": {"$ref": "#/$defs/selector"},
+        "name": {"type": "string", "maxLength": 253, "pattern": "^[A-Za-z0-9._:-]*$"}
+      }
+    },
+    "role-ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiGroup", "kind", "name"],
+      "properties": {
+        "apiGroup": {"const": "rbac.authorization.k8s.io"},
+        "kind": {"enum": ["Role", "ClusterRole"]},
+        "name": {"$ref": "#/$defs/identity"}
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name"],
+      "properties": {
+        "apiGroup": {"enum": ["", "rbac.authorization.k8s.io"]},
+        "kind": {"enum": ["User", "Group", "ServiceAccount"]},
+        "name": {"$ref": "#/$defs/identity"},
+        "namespace": {"$ref": "#/$defs/selector"}
+      }
+    },
+    "zoa-action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision", "approval", "role-rules"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "approval": {"const": "none"},
+        "role-rules": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["apiGroups", "resources", "verbs"],
+            "properties": {
+              "apiGroups": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+              "resources": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+              "verbs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+            }
+          }
+        }
+      }
+    },
+    "router-service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scheme", "owner-name", "owner-uid"],
+      "properties": {
+        "scheme": {"enum": ["internal", "internet-facing"]},
+        "owner-name": {"$ref": "#/$defs/selector", "minLength": 1},
+        "owner-uid": {"type": "string", "format": "uuid"}
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "actor", "target", "verbs", "starts", "expires", "source-reference"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "kind": {"enum": ["controller-write", "binding", "operator-write", "zoa-binding", "router-service"]},
+        "actor": {
+          "$ref": "#/$defs/identity",
+          "pattern": "^(iam:arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:|kubernetes:)[A-Za-z0-9_@=,+./:-]+$",
+          "not": {"const": "kubernetes:system:anonymous"}
+        },
+        "target": {"$ref": "#/$defs/target"},
+        "verbs": {
+          "type": "array",
+          "items": {"enum": ["create", "update", "patch", "delete", "deletecollection", "get", "connect"]},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "starts": {"$ref": "#/$defs/timestamp"},
+        "expires": {"$ref": "#/$defs/timestamp"},
+        "source-reference": {
+          "type": "string",
+          "pattern": "^https://github[.]com/[^/]+/[^/]+/(blob/[0-9a-f]{40}/[^ ]+|issues/[0-9]+)$"
+        },
+        "audit-id": {"type": "string", "format": "uuid"},
+        "impersonated-user": {"$ref": "#/$defs/identity"},
+        "node-authenticated": {"const": true},
+        "role-ref": {"$ref": "#/$defs/role-ref"},
+        "zoa-action": {"$ref": "#/$defs/zoa-action"},
+        "router-service": {"$ref": "#/$defs/router-service"},
+        "subjects": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/subject"}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "operator-write"}}},
+          "then": {"required": ["audit-id"], "properties": {"target": {"required": ["name"]}}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "controller-write"}}},
+          "then": {"properties": {"audit-id": false, "impersonated-user": false}},
+          "else": {"properties": {"node-authenticated": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "binding"}}},
+          "then": {
+            "required": ["role-ref", "subjects"],
+            "dependentRequired": {"impersonated-user": ["audit-id"]},
+            "properties": {
+              "verbs": {"items": {"enum": ["create", "update", "patch"]}},
+              "target": {
+                "required": ["name"],
+                "properties": {
+                  "api-group": {"const": "rbac.authorization.k8s.io"},
+                  "resource": {"enum": ["rolebindings", "clusterrolebindings"]},
+                  "subresource": {"const": ""},
+                  "name": {"minLength": 1}
+                },
+                "if": {"properties": {"resource": {"const": "rolebindings"}}},
+                "then": {"properties": {"namespace": {"minLength": 1}}},
+                "else": {"properties": {"namespace": {"const": ""}}}
+              }
+            }
+          },
+          "else": {"properties": {"role-ref": false, "subjects": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "zoa-binding"}}},
+          "then": {
+            "required": ["zoa-action"],
+            "properties": {
+              "audit-id": false,
+              "impersonated-user": false,
+              "verbs": {"const": ["create"]},
+              "target": {
+                "properties": {
+                  "api-group": {"const": "rbac.authorization.k8s.io"},
+                  "resource": {"enum": ["rolebindings", "clusterrolebindings"]},
+                  "subresource": {"const": ""},
+                  "name": false
+                },
+                "if": {"properties": {"resource": {"const": "rolebindings"}}},
+                "then": {"properties": {"namespace": {"minLength": 1}}},
+                "else": {"properties": {"namespace": {"const": ""}}}
+              }
+            }
+          },
+          "else": {"properties": {"zoa-action": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "router-service"}}},
+          "then": {
+            "required": ["router-service"],
+            "properties": {
+              "audit-id": false,
+              "impersonated-user": false,
+              "verbs": {"const": ["create"]},
+              "target": {
+                "required": ["name"],
+                "properties": {
+                  "api-group": {"const": ""},
+                  "resource": {"const": "services"},
+                  "subresource": {"const": ""},
+                  "namespace": {"minLength": 1},
+                  "name": {"enum": ["router", "private-router"]}
+                }
+              }
+            }
+          },
+          "else": {"properties": {"router-service": false}}
+        }
+      ]
+    }
+  }
+}

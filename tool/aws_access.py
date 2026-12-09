@@ -38,7 +38,10 @@ import environment  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 ADMIN_ROLE = "rosa-seaplane-account-admin"
 READONLY_ROLE = "rosa-seaplane-compliance-readonly"
+AUDIT_ARCHIVE_PROFILE = "rsc-audit-archive"
 ID_RE = re.compile(r"[0-9]{12}")
+ROLE_ARN = re.compile(r"arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+")
+BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 AWS_ENV_VARS = ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION",
                 "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 
@@ -89,7 +92,20 @@ def describe(env: dict, environ: dict = None) -> dict:
     return {"snapshot": str(snap), "resolved": {k: v is not None for k, v in resolved.items()}}
 
 
-def config_text(env: dict, accounts: dict, seaplane: Path) -> str:
+def audit_archive(environ: dict = None):
+    """Resolve the optional bucket and its read role from private runtime settings."""
+    environ = os.environ if environ is None else environ
+    role_arn = environ.get("RSC_AUDIT_ARCHIVE_ROLE_ARN")
+    bucket = environ.get("RSC_AUDIT_ARCHIVE_BUCKET")
+    if not role_arn and not bucket:
+        return None
+    owner = ROLE_ARN.fullmatch(role_arn or "")
+    if not owner or not BUCKET_NAME.fullmatch(bucket or ""):
+        raise AccessError("set RSC_AUDIT_ARCHIVE_ROLE_ARN to one IAM role ARN and RSC_AUDIT_ARCHIVE_BUCKET to its bucket")
+    return {"role_arn": role_arn, "bucket": bucket, "owner": owner[1]}
+
+
+def config_text(env: dict, accounts: dict, seaplane: Path, archive=None) -> str:
     """The temporary AWS config. Contains account IDs: it lives only in a temp dir."""
     missing = [n for n, v in accounts.items() if v is None]
     if missing:
@@ -106,8 +122,12 @@ def config_text(env: dict, accounts: dict, seaplane: Path) -> str:
             admin = f"rsc-{name}-admin"
             out.append(f"[profile {admin}]\nrole_arn = arn:aws:iam::{acct}:role/{ADMIN_ROLE}\n"
                        f"source_profile = rsc-admin\nregion = {region}\nduration_seconds = 3600\n")
-        out.append(f"[profile rsc-{name}-ro]\nrole_arn = arn:aws:iam::{acct}:role/{READONLY_ROLE}\n"
+        reader = readonly_profile(name)
+        out.append(f"[profile {reader}]\nrole_arn = arn:aws:iam::{acct}:role/{READONLY_ROLE}\n"
                    f"source_profile = {admin}\nregion = {region}\n")
+    if archive:
+        out.append(f"[profile {AUDIT_ARCHIVE_PROFILE}]\nrole_arn = {archive['role_arn']}\n"
+                   f"source_profile = {readonly_profile('central')}\nregion = {region}\nduration_seconds = 3600\n")
     return "\n".join(out)
 
 
@@ -128,7 +148,7 @@ def aws_environment(env: dict, environ: dict = None):
     """
     snap = snapshot_file(env, environ)
     accounts = resolve_accounts(env, snap)
-    text = config_text(env, accounts, seaplane_repo(environ))
+    text = config_text(env, accounts, seaplane_repo(environ), audit_archive(environ))
     if not shutil.which("uv"):
         raise AccessError("uv is required (the SAML helper runs through it): https://docs.astral.sh/uv/")
     saved = {k: os.environ.get(k) for k in (*AWS_ENV_VARS, "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE")}

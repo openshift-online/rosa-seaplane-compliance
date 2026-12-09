@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws
+from collectors.runtime import run
+from lib.day_window import fmt
+from tool import environment
+
+from deployed_compute import collect_region
+
+
+def collect(target):
+    aws = Aws(os.environ["AWS_PROFILE"])
+    observations = [collect_region(aws, region) for region in environment.load()["regions"]]
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+            "regions": observations}
+
+
+if __name__ == "__main__":
+    run(collect)

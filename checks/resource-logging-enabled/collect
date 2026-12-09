@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import eks
+from collectors.aws.client import Aws
+from collectors.runtime import CollectionError, run
+from lib.day_window import fmt
+from tool import environment
+
+GATEWAY_GROUP = re.compile(r"/aws/api-gateway/([A-Za-z0-9][A-Za-z0-9_-]*)/([A-Za-z0-9_-]+)/access\Z")
+ACCESS_FIELDS = {
+    "requestId": {"$context.requestId", "$context.extendedRequestId"},
+    "requestTime": {"$context.requestTime", "$context.requestTimeEpoch"},
+    "httpMethod": {"$context.httpMethod"},
+    "resourcePath": {"$context.resourcePath", "$context.path"},
+    "userArn": {"$context.identity.userArn"},
+    "status": {"$context.status"},
+    "integrationLatency": {"$context.integrationLatency", "$context.integration.latency"},
+    "errorType": {"$context.error.responseType"},
+}
+
+
+def aws_read(aws, region, service, action, *args):
+    result = aws.call(service, action, *args, "--region", region, region=region)
+    if not isinstance(result, dict):
+        raise CollectionError(f"invalid response for {action}")
+    return result
+
+
+def log_group(aws, region, name):
+    response = aws_read(aws, region, "logs", "describe-log-groups", "--log-group-name-prefix", name)
+    matches = [item for item in eks.items(response, "logGroups", dict) if item.get("logGroupName") == name]
+    if not matches:
+        return {"exists": False, "arn": None}
+    if len(matches) != 1:
+        raise CollectionError("invalid log group inventory")
+    arn = matches[0].get("logGroupArn") or matches[0].get("arn")
+    if not isinstance(arn, str) or not arn:
+        raise CollectionError("log group does not identify a destination ARN")
+    return {"exists": True, "arn": arn.removesuffix(":*")}
+
+
+def enabled_eks_logs(cluster):
+    logging = cluster.get("logging", {})
+    settings = logging.get("clusterLogging", []) if isinstance(logging, dict) else None
+    if not isinstance(settings, list):
+        raise CollectionError("invalid cluster logging configuration")
+    modes = {}
+    for group in settings:
+        if (not isinstance(group, dict) or type(group.get("enabled")) is not bool
+                or not isinstance(group.get("types"), list)):
+            raise CollectionError("invalid cluster log type configuration")
+        for name in group["types"]:
+            if not isinstance(name, str) or not name or (name in modes and modes[name] != group["enabled"]):
+                raise CollectionError("invalid or conflicting cluster log type")
+            modes[name] = group["enabled"]
+    return sorted(name for name, enabled in modes.items() if enabled)
+
+
+def read_cluster(aws, region, name, problems):
+    group_name = f"/aws/eks/{name}/cluster"
+    types = eks.observe(problems, f"logging settings for cluster {name}",
+                        lambda: enabled_eks_logs(eks.describe_cluster(aws, region, name)), None)
+    group = eks.observe(problems, f"the log group for cluster {name}",
+                        lambda: log_group(aws, region, group_name), None)
+    return {"name": name, "log_group": group_name, "log_types": types,
+            "destination_exists": group["exists"] if group is not None else None}
+
+
+def declared_gateways(groups):
+    result = []
+    for group in groups:
+        parsed = GATEWAY_GROUP.fullmatch(group)
+        if parsed:
+            scope, stage = parsed.groups()
+            name = scope if scope.endswith("-rhobs") else f"{scope}-api"
+            result.append((name, stage, group))
+    return result
+
+
+def rest_api_inventory(aws, region):
+    rows = eks.items(aws_read(aws, region, "apigateway", "get-rest-apis"), "items", dict)
+    if any(not isinstance(item.get("name"), str) or not isinstance(item.get("id"), str) or not item["id"]
+           for item in rows):
+        raise CollectionError("invalid REST API inventory")
+    return rows
+
+
+def stage_for(aws, region, api_id, stage):
+    rows = eks.items(aws_read(aws, region, "apigateway", "get-stages", "--rest-api-id", api_id), "item", dict)
+    if any(not isinstance(item.get("stageName"), str) for item in rows):
+        raise CollectionError("invalid REST stage inventory")
+    names = [item for item in rows if item["stageName"] == stage]
+    if len(names) > 1:
+        raise CollectionError("duplicate REST stage")
+    return {"stage": names[0] if names else None}
+
+
+def mapped_access_fields(template):
+    if not isinstance(template, str):
+        return []
+    try:
+        fields = json.loads(template)
+    except ValueError:
+        return []
+    if not isinstance(fields, dict):
+        return []
+    return sorted(field for field, variables in ACCESS_FIELDS.items()
+                  if isinstance(fields.get(field), str) and fields[field] in variables)
+
+
+def read_gateway(aws, region, apis, name, stage, group_name, problems):
+    result = {"name": name, "stage": stage, "log_group": group_name, "present": None, "log_fields": None,
+              "destination_exists": None, "destination_matches": None}
+    if apis is None:
+        return result
+    matches = [api for api in apis if api["name"] == name]
+    if not matches:
+        result["present"] = False
+        return result
+    if len(matches) != 1:
+        problems.append(f"multiple REST APIs match {name}")
+        return result
+    response = eks.observe(problems, f"stages for {name}",
+                           lambda: stage_for(aws, region, matches[0]["id"], stage), None)
+    if response is None:
+        return result
+    stage_doc = response["stage"]
+    result["present"] = stage_doc is not None
+    if stage_doc is None:
+        return result
+    settings = stage_doc.get("accessLogSettings", {})
+    if not isinstance(settings, dict):
+        problems.append(f"invalid access logging settings for {name}/{stage}")
+        return result
+    result["log_fields"] = mapped_access_fields(settings.get("format"))
+    group = eks.observe(problems, f"the log group for {name}/{stage}",
+                        lambda: log_group(aws, region, group_name), None)
+    destination = settings.get("destinationArn")
+    if not isinstance(destination, str) or not destination:
+        result["destination_matches"] = False
+    if group is not None:
+        result["destination_exists"] = group["exists"]
+        if group["exists"] and result["destination_matches"] is not False:
+            result["destination_matches"] = destination.removesuffix(":*") == group["arn"]
+    return result
+
+
+def collect(target):
+    env = environment.load()
+    account = next((account for account in env["accounts"] if account["name"] == target), None)
+    if account is None:
+        raise CollectionError("target account is not configured")
+    aws = Aws(os.environ["AWS_PROFILE"])
+    regions = []
+    for region in env["regions"]:
+        problems = []
+        names = eks.observe(problems, "cluster inventory", lambda: eks.list_clusters(aws, region), None)
+        declared = eks.declared_clusters(account, region)
+        missing = sorted(set(declared) - set(names)) if names is not None else []
+        clusters = [read_cluster(aws, region, name, problems) for name in names or []]
+        expected = declared_gateways(account["log_query_groups"].get(region, []))
+        apis = eks.observe(problems, "REST API inventory", lambda: rest_api_inventory(aws, region), None) if expected else []
+        gateways = [read_gateway(aws, region, apis, name, stage, group, problems) for name, stage, group in expected]
+        regions.append({"region": region, "problems": problems, "missing_clusters": missing,
+                        "clusters": clusters, "gateways": gateways})
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+            "regions": regions}
+
+
+if __name__ == "__main__":
+    run(collect)

@@ -23,19 +23,26 @@ case "$args" in
     echo '{"State":"COMPLETE"}'  ;;
   *get-credential-report*)
     cat "${FAKE_AWS_DIR}/${profile}.report" ;;
+  *get-account-summary*)
+    [[ -f "${FAKE_AWS_DIR}/${profile}.summary-denied" ]] && { echo "An error occurred (AccessDenied)" >&2; exit 1; }
+    cat "${FAKE_AWS_DIR}/${profile}.summary" ;;
   *) echo "unexpected aws call: $args" >&2; exit 2 ;;
 esac
 """
 
 
-def report(*rows, header=HEADER):
+def report(*rows, header=HEADER, generated_at="2026-11-24T10:00:00+00:00"):
     text = "\n".join([header, *rows]) + "\n"
-    return json.dumps({"Content": base64.b64encode(text.encode()).decode(), "GeneratedTime": "2026-11-24T10:00:00+00:00"})
+    result = {"Content": base64.b64encode(text.encode()).decode()}
+    if generated_at is not None:
+        result["GeneratedTime"] = generated_at
+    return json.dumps(result)
 
 
 ROOT_ROW = "<root_account>,arn:x,not_supported,false,false"
 CLEAN = report(ROOT_ROW, "svc,arn:y,false,false,false")
 ACTIVE_KEY = report(ROOT_ROW, "svc,arn:y,false,true,false")
+CLEAN_SUMMARY = {"AccountPasswordPresent": 0, "AccountAccessKeysPresent": 0, "AccountMFAEnabled": 0}
 
 
 class AwsCollector(unittest.TestCase):
@@ -51,9 +58,13 @@ class AwsCollector(unittest.TestCase):
         self.fake.mkdir()
         self.out = t / "out"
 
-    def account(self, name, report_text=None, denied=False, never_ready=False):
+    def account(self, name, report_text=None, denied=False, never_ready=False, summary=CLEAN_SUMMARY):
         if report_text is not None:
             (self.fake / f"rsc-{name}-ro.report").write_text(report_text)
+        if summary is None:
+            (self.fake / f"rsc-{name}-ro.summary-denied").touch()
+        else:
+            (self.fake / f"rsc-{name}-ro.summary").write_text(json.dumps({"SummaryMap": summary}))
         if denied:
             (self.fake / f"rsc-{name}-ro.denied").write_text("")
         if never_ready:
@@ -82,10 +93,44 @@ class AwsCollector(unittest.TestCase):
         self.run_collector()
         ev = self.evidence("regional")
         self.assertEqual((ev["check"], ev["target"], ev["target_type"]), (CHECK, "regional", "aws-account"))
-        self.assertEqual(ev["collection"], {"complete": True, "source": "iam-credential-report",
+        self.assertEqual(ev["collection"], {"complete": True, "source": "iam-credential-report", "principals_observed": 2,
                                             "generated_at": "2026-11-24T10:00:00+00:00"})
+        root = next(p for p in ev["principals"] if p["principal_type"] == "root")
+        self.assertIs(root["console_password_enabled"], False)
+        self.assertIs(root["access_key_present"], False)
         svc = next(p for p in ev["principals"] if p["name"] == "svc")
+        self.assertIs(svc["console_password_enabled"], False)
         self.assertEqual([c["active"] for c in svc["credentials"]], [True, False])
+
+    def test_collects_root_credential_presence_and_iam_user_password(self):
+        self.account("regional", report(ROOT_ROW, "svc,arn:y,true,false,false"),
+                     summary={"AccountPasswordPresent": 1, "AccountAccessKeysPresent": 1})
+        result = self.run_collector()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root, user = self.evidence("regional")["principals"]
+        self.assertIs(root["console_password_enabled"], True)
+        self.assertIs(root["access_key_present"], True)
+        self.assertIs(user["console_password_enabled"], True)
+
+    def test_unreadable_root_status_preserves_known_active_keys(self):
+        self.account("regional", ACTIVE_KEY, summary=None)
+        result = self.run_collector()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = self.evidence("regional")
+        self.assertIn("AccessDenied", evidence["collection"]["root_summary_error"])
+        root, user = evidence["principals"]
+        self.assertNotIn("console_password_enabled", root)
+        self.assertNotIn("access_key_present", root)
+        self.assertIs(user["credentials"][0]["active"], True)
+
+    def test_missing_summary_field_and_generation_time_stay_unavailable(self):
+        self.account("regional", report(ROOT_ROW, generated_at=None), summary={"AccountAccessKeysPresent": 0})
+        result = self.run_collector()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = self.evidence("regional")
+        self.assertNotIn("generated_at", evidence["collection"])
+        self.assertNotIn("console_password_enabled", evidence["principals"][0])
+        self.assertIs(evidence["principals"][0]["access_key_present"], False)
 
 
     def test_a_report_that_never_completes_is_an_error_not_evidence(self):
@@ -119,4 +164,5 @@ class AwsCollector(unittest.TestCase):
             profile = line.split()[0]
             self.assertTrue(profile.startswith("rsc-") and profile.endswith("-ro"), line)
             self.assertNotIn("-admin", line)
-            self.assertTrue(("generate-credential-report" in line) or ("get-credential-report" in line), line)
+            self.assertTrue(any(action in line for action in
+                                ("generate-credential-report", "get-credential-report", "get-account-summary")), line)

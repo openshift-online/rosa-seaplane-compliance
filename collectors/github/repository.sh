@@ -62,6 +62,7 @@ rsc_tide_gate() {
 # A branch that GitHub explicitly identifies as unprotected returns null.
 rsc_branch_protection() {
   local repo="$1" branch="$2" raw errf
+  branch="$(jq -nr --arg branch "${branch}" '$branch | @uri')" || return 1
   errf="$(mktemp)"
   if raw="$(rsc_retry gh api "repos/${repo}/branches/${branch}/protection" 2>"${errf}")"; then
     printf '%s' "${raw}"

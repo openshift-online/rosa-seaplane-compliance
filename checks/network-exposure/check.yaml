@@ -1,0 +1,41 @@
+id: network-exposure
+title: Public REST API exposure
+kind: state
+targets: accounts
+account: regional
+frequency: daily
+requirements:
+- id: KSI-CNA-MAT
+  why: Compares public REST API endpoints and protections to the approved entry-point inventory.
+- id: KSI-CNA-RNT
+  why: Detects REST APIs and custom hostnames outside the approved public exposure.
+- id: KSI-CNA-ULN
+  why: Checks whether deployed routes require the approved AWS IAM authentication.
+description: Inventories the public REST APIs, deployed stages, default endpoints and public custom
+  domains. Compares their exposure, route authentication and required controls to the approved entry points.
+limits:
+- Covers public REST APIs in the configured regions of the regional account.
+- Uses API Gateway configuration. Live DNS resolution, public HTTP probes and application authorization require separate evidence.
+- Checks base path mappings, AWS IAM route authentication, and stage throttling defaults. Custom domain routing rules and method-specific throttling overrides require additional evidence.
+- EKS, EC2, Lambda, load balancers, CloudFront and other resource classes require separate inventory.
+rules:
+  exposure.unapproved-entry:
+    kind: violation
+    title: A deployed public REST API is outside the approved inventory
+    fix: Remove the public access path or obtain approval for the entry point.
+  exposure.dns-drift:
+    kind: violation
+    title: REST API hostnames differ from the approved entry point
+    fix: Reconcile the deployed custom domain mappings and execute-api setting with the approved inventory.
+  exposure.missing-entry:
+    kind: violation
+    title: An approved public REST API is absent from the exposed inventory
+    fix: Restore the expected deployment or update the approved inventory for the retired entry.
+  exposure.protection-drift:
+    kind: violation
+    title: Public REST API protection differs from the approved entry point
+    fix: Apply the approved TLS, AWS IAM route authentication and required stage controls to every exposed stage.
+  exposure.evidence-unverified:
+    kind: incomplete
+    title: Public REST API exposure could not be verified
+    fix: Verify baseline file access, AWS inventory access and support for the declared resource types and protections.

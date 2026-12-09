@@ -29,8 +29,9 @@ incomplete. The metrics are corroboration pending trusted ingestion.
 CloudWatch Logs, and public access, Object Lock and bucket policy from S3. Read key settings from KMS,
 log-sharing configuration from CloudWatch Logs and IAM, and applicable SCPs from Organizations.
 
-**Test** A required trail must exist, use log-file validation and KMS, and deliver to a non-public bucket
-and an encrypted log group with approved retention. Flag unapproved log sharing and unrestricted
+**Test** A required trail must exist, use log-file validation, and deliver to a non-public bucket
+and an encrypted log group with approved retention. Accept S3-managed encryption for CloudTrail
+log delivery. Flag unapproved log sharing and unrestricted
 CloudTrail access. When the archive is in scope, require Object Lock in COMPLIANCE mode, a log-account
 key, and policies and SCPs that deny unauthorized deletion, logging changes and retention reductions.
 
@@ -71,14 +72,14 @@ rules can run independently while the snapshot is pending.
 
 **KSIs** `CMT-LMC`, `MLA-RVL`
 
-**Evidence** Read CloudTrail trail status and event selectors, CloudWatch Logs metric filters, CloudWatch
-alarm settings and history, and SNS subscriptions. Trace each expected trail and log group to its alarm
-and notification topic.
+**Evidence** Read CloudTrail trail status and event selectors. Follow each trail's CloudWatch Logs
+destination to its metric filters and the alarms attached to those metrics.
 
-**Test** Each in-scope account needs an active multi-region trail for read and write management events
-and DynamoDB data events on the declared control tables. Require filters and active alarms for trail
-changes and selected IAM, authentication, security-group and KMS events. Check confirmed recipients
-against the approved list and verify the scheduled test alarm through SNS delivery metrics.
+**Test** In each configured region, verify an active multi-region trail records management writes and
+has an enabled alarm for the metric emitted on CreateTrail, UpdateTrail, DeleteTrail, StartLogging and
+StopLogging events. An organization trail can satisfy the test. A log group owned by another account
+requires evidence from its owner. Notification delivery, other change types and data events require
+separate evidence.
 
 ### `changes-deployed`
 
@@ -108,21 +109,37 @@ used to attribute Kubernetes audit events.
 
 **KSIs** `CNA-DFP`, `CNA-EIS`, `CNA-IBP`, `CNA-MAT`, `CNA-ULN`, `IAM-SNU`, `MLA-EVC`
 
-**Evidence** Query each cluster's EKS audit stream in CloudWatch Logs Insights for the UTC day. Join
-audit annotations, verbs, request fields and caller identity to the approved exceptions.
+**Evidence** Query each cluster's EKS audit stream in CloudWatch Logs Insights for the UTC day. Keep
+each successful binding change's audit ID, actor, verb, binding, namespace, resulting role reference
+and subjects in private evidence. Compare those fields with the approved binding scopes and
+time-bounded exceptions. For temporary ZOA bindings, compare the created role's permissions with the
+reviewed action revision and verify role cleanup. For HyperShift router Services, compare the actor,
+control-plane owner, scheme and HTTPS port with the reviewed publishing scope.
+For NetworkPolicy deletions, retain audit IDs that link the namespace
+controller's cleanup to the original namespace deletion and completed finalization of the same namespace UID.
 
-**Test** Flag unapproved admission violations, admitted privileged or host-access pods, escalating role
-bindings, NetworkPolicy deletions, and changes exposing Services. Flag legacy Secret-based service
-account tokens and anonymous requests outside approved health endpoints. An hour without audit evidence
-is incomplete.
+**Test** Flag recorded admission-policy violations, admitted pods using host namespaces, binding changes
+outside approved scopes, NetworkPolicy deletions outside verified namespace teardown, and changes exposing Services. Flag legacy
+Secret-based service account tokens and anonymous requests outside conventional health endpoints.
+An hour without audit evidence is incomplete.
 
 ### `cluster-direct-writes`
 
 **KSIs** `CMT-LMC`, `CMT-RMV`, `IAM-AAM`, `MLA-RVL`, `SVC-ACM`, `SVC-ASM`
 
 **Evidence** Query EKS audit logs for creates, updates, patches, deletes, exec, attach, port forwarding
-and ephemeral containers. Identify writers by authenticated ARN and correlate approved actions with the
-operator or ticket record.
+and ephemeral containers. Identify writers by authenticated IAM principal or Kubernetes username.
+Group activity by actor, impersonated identity, target and verb in CloudWatch. Rego matches each
+group against the reviewed controller scopes and their validity windows. It checks reviewed operator
+records against a single audit ID, actor, target and approval window. The private evidence retains
+all groups and the reviewed scope IDs. The finding shows the 20 largest groups that still need review.
+Match namespace cleanup
+and garbage collection during teardown to the deletion and finalization of the same namespace UID.
+For ZOA writes, look up the execution ID from the authenticated or impersonated service account and
+record the matching Trusted Action, application revision, cluster and execution time in private
+evidence. Verify temporary roles, service accounts, Jobs, credential Secrets and Job pod cleanup
+against the reviewed rules and the audited execution lifecycle. TokenReview and SubjectAccessReview
+are audit events whose responses leave no stored object.
 
 **Test** Flag unexplained human or undeclared writes, including RBAC, service account and Secret changes.
 Scope controller exceptions by the actor, resource and namespace, including the kube-applier's declared
@@ -234,12 +251,17 @@ Verify non-author approval for changes to the required check inventory and excep
 **KSIs** `CNA-RVP`, `MLA-ALA`, `MLA-RVL`, `SVC-VCM`
 
 **Evidence** Query both REST API access-log groups in CloudWatch Logs Insights and compare the log counts
-with API Gateway Count metrics for the same scope and interval. Read route and writer allowlists from the
-approved register.
+with API Gateway Count metrics for the same scope and interval. Use integration fields to identify
+forwarded requests. Consult Seaplane API application logs when investigating enrollment or Cedar denials.
+Read the declared RHOBS route policies and approved telemetry writer roles.
 
-**Test** Requests that reached the backend must carry an allowed caller ARN for the route. Unsigned or
-invalid requests must receive a 4xx. Require the expected hourly writer evidence and complete query
-coverage. Report 403, 429 and 5xx totals and check attribution of Loki reads.
+**Test** On both gateways, unsigned or invalid requests must receive a 4xx from the gateway before
+forwarding. Each Seaplane API integration attempt must have an authenticated AWS caller ARN in the
+gateway log. Verify through application evidence that the identity reaches protected routes. A signed
+request that Seaplane API denies for missing account enrollment or Cedar grants is an expected
+application denial. For RHOBS, verify each forwarded caller against the policy for its route, including
+the approved writer roles on telemetry write routes. Require expected hourly writer evidence and
+complete query coverage. Report 403, 429 and 5xx totals and check attribution of Loki reads.
 
 ### `hosted-cluster-teardown-complete`
 
@@ -405,16 +427,18 @@ and relevant WAF and load-balancer attributes.
 unauthorized public paths or ingress, an open default security group, and missing required WAF or desync
 protection. Reconcile accounts and enabled regions against inventory before crediting coverage.
 
-### `network-flow-review`
+### `network-path-probes`
 
-**KSIs** `CNA-RNT`, `CNA-ULN`, `SVC-VCM`
+**KSIs** `CNA-RNT`, `CNA-ULN`
 
-**Evidence** Query delivered VPC flow logs in CloudWatch Logs Insights for each in-scope VPC over the UTC
-day. Match ENIs, HCP slot CIDRs, subnet roles and ports to the approved flow and exposure registers.
+**Evidence** Run scheduled connection tests from declared workloads or subnets. Read the results from
+the platform job and match the source, destination, protocol and port to the approved network paths.
+Include allowed and denied ingress, egress, cross-namespace and cross-HCP-slot paths where applicable.
 
-**Test** Flag accepted undeclared inbound traffic, traffic between isolated HCP slots, and component
-paths or egress outside the approved register. Require flow-log coverage and a positive observation for
-each VPC.
+**Test** Flag a successful connection on a denied path or a failed connection on an allowed path when
+the probe and destination are healthy. Before crediting a blocked path, verify that the source ran the
+test and the destination responded over an approved path in the same run. Mark missing or stale
+results, untested paths and failed probe controls as incomplete.
 
 ### `no-long-term-keys`
 
@@ -521,10 +545,13 @@ organization coverage cannot be established.
 **KSIs** `CNA-RVP`
 
 **Evidence** Read the regional Thanos rules API, the RateLimitFailOpenActive alert, and per-pod
-rate-limit metrics over the UTC day. Record API Gateway request and 4xx counts for the review.
+limiter configuration and decision counts over the UTC day. Record API Gateway request and 4xx
+counts for the review.
 
-**Test** Flag an active fail-open alert, unhealthy rules, missing pod coverage or traffic below the
-evidence floor. Use the result as corroboration.
+**Test** Flag a disabled limiter, an active fail-open alert or a sustained fail-open ratio, and
+unhealthy rules. Missing minute samples or bypasses that still need authorization review leave
+the result incomplete. A quiet period has coverage when all running pods report their limiter
+configuration and decision counters.
 
 ### `recovery-time-observed`
 
@@ -566,8 +593,8 @@ keys with the approved deletion waiting period. Apply only reviewed backup exclu
 **KSIs** `MLA-LET`
 
 **Evidence** Read EKS control-plane logging, API Gateway stage log destinations and fields, ELB
-access-log attributes, EC2 VPC flow logs, Aurora log exports and CloudFront log delivery. Read CloudTrail
-event selectors for the declared DynamoDB control tables.
+access-log attributes, Aurora log exports and CloudFront log delivery. Read CloudTrail event selectors
+for the declared DynamoDB control tables.
 
 **Test** Reconcile each live resource with the approved log inventory or an explicit exclusion. Require
 the listed event types and approved destinations. A confirmed missing configuration fails. Incomplete
@@ -629,6 +656,9 @@ values.
 
 **Test** Reconcile credentials with the private register. Flag unregistered credentials, disabled or
 overdue rotation, certificate expiry, and secret material placed directly in workload configuration.
+Link a derived secret to the source credential's schedule and verify that rotation refreshes it.
+For externally rotated credentials, match the reviewed issuer record to the current secret version and
+check the next rotation deadline. Treat a missing record or an unmatched version as incomplete.
 Require a reviewed exception for credentials that cannot rotate.
 
 ### `security-services-enabled`
@@ -927,8 +957,9 @@ missing plan or inventory evidence.
 **KSIs** `CNA-MAT`, `CNA-RNT`, `CNA-ULN`, `SVC-VCM`
 
 **Evidence** Read namespace, pod, NetworkPolicy and Service objects from the Kubernetes snapshot,
-including hosted control-plane namespaces. Use vpc-traffic-rules to verify the network plugin enforces
-policy.
+including hosted control-plane namespaces. Use [vpc-traffic-rules](#vpc-traffic-rules) to confirm that
+the network plugin has policy enforcement enabled and [network-path-probes](#network-path-probes) to
+verify connectivity on the tested paths.
 
 **Test** Require default-deny ingress and egress for namespaces with workloads, isolate hosted control
 planes, and restrict gateway-backed workloads to their declared paths. Flag unapproved externally exposed

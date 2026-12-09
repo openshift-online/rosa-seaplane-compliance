@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import sts_activity
+from collectors.aws.client import Aws
+from collectors.aws.iam_policy import READ_ERRORS, ZOA_ELEVATED_SUFFIX, inventory, role_settings
+from collectors.github.commits import Gh
+from collectors.github.registers import RegisterError, RegisterReader
+from collectors.runtime import CollectionError, run
+from lib.day_window import MAX_AGE_DAYS, configured_window, fmt, in_day, parse_time
+from tool import aws_access, environment
+
+
+def access_baseline(gh, env, target, evidence):
+    try:
+        baseline = RegisterReader(gh, env["records"]).read("iam-activity", environment=env["name"], optional=True)
+    except RegisterError:
+        baseline = None
+    scope = next((row for row in baseline["scope"] if row["account"] == target), None) if baseline else None
+    if scope is None:
+        evidence["problems"].append("audit-log role scope and reviewed session paths have not been established")
+        return []
+    evidence["baseline"] = baseline["provenance"]
+    evidence["paths"] = [
+        {"id": row["id"], "role_id": row["role-id"], "actor_id": row["actor-id"], "path": row["path"],
+         "starts": row["starts"], "expires": row["expires"], "reference": row["source-reference"]}
+        for row in baseline["entries"] if row["account"] == target and row["kind"] == "approved-session-path"
+    ]
+    evidence["scope_verified"] = True
+    return scope["audit-log-roles"]
+
+
+def role_sources(aws, declared, runner_arn, evidence):
+    source, role_ids = inventory(aws, roles_only=True)
+    evidence["problems"].extend(source["problems"])
+    declared = set(declared)
+    if declared - set(role_ids.values()):
+        evidence["problems"].append("one or more declared audit-log roles were absent from the live inventory")
+
+    arns = {}
+    for role in source["principals"]:
+        name = role["name"]
+        role_id = role_ids[name]
+        grants = role["grants"] + role["restricted_grants"]
+        declared_role = role_id in declared
+        elevated = name.endswith(ZOA_ELEVATED_SUFFIX)
+        if not (grants or role["problems"] or declared_role or elevated):
+            continue
+        if not isinstance(role_id, str) or not sts_activity.ROLE_ID.fullmatch(role_id):
+            evidence["problems"].append(f"role {name} has no stable inventory identifier")
+            continue
+        row = {"id": role_id, "name": name, "last_used_at": None, "classified": True, "problems": []}
+        if not (declared_role or elevated) and (
+            role["problems"] or role["permissions_boundary"] or role["explicit_deny"]
+            or not any(not grant["conditional"] for grant in grants)
+        ):
+            row["classified"] = False
+            row["problems"].append("privileged status could not be determined")
+        try:
+            detail = role_settings(aws, name, role_id)
+            arn = detail.get("Arn")
+            if not isinstance(arn, str) or not re.fullmatch(r"arn:aws(?:-[a-z0-9-]+)?:iam::[0-9]{12}:role/[^\s]+", arn):
+                raise CollectionError("role ARN was unavailable")
+        except READ_ERRORS:
+            row["problems"].append("role settings could not be read completely")
+            evidence["roles"].append(row)
+            continue
+        if arn == runner_arn:
+            continue
+        evidence["roles"].append(row)
+        arns[arn] = role_id
+        try:
+            usage = detail.get("RoleLastUsed")
+            if not isinstance(usage, dict):
+                raise CollectionError("role use metadata was unavailable")
+            if "LastUsedDate" in usage:
+                row["last_used_at"] = fmt(parse_time(usage["LastUsedDate"]))
+            elif usage:
+                raise CollectionError("role use metadata was missing a timestamp")
+        except READ_ERRORS:
+            row["problems"].append("role last-use metadata could not be read")
+    return arns
+
+
+def cross_account_readers(env, account):
+    try:
+        accounts = aws_access.resolve_accounts(env, aws_access.snapshot_file(env))
+    except (aws_access.AccessError, OSError, TypeError, ValueError):
+        return {}
+    return {account_id: Aws(aws_access.readonly_profile(name)) for name, account_id in accounts.items()
+            if account_id is not None and account_id != account}
+
+
+def build(aws, target, env, window, now, gh, readers=None):
+    evidence = {"check": "privileged-role-assumptions", "target": target, "collected_at": fmt(now),
+                "covers_date": window["covers_date"], "window": {key: window[key] for key in ("start", "end")},
+                "scope_verified": False, "baseline": None, "paths": [], "roles": [],
+                "assumptions": [], "scans": [], "problems": []}
+    declared = access_baseline(gh, env, target, evidence)
+    try:
+        identity = aws.call("sts", "get-caller-identity")
+        account = identity["Account"]
+        partition = identity["Arn"].split(":")[1]
+        if not re.fullmatch(r"[0-9]{12}", account) or not re.fullmatch(r"aws(?:-[a-z0-9-]+)?", partition):
+            raise CollectionError("audited account or partition could not be identified")
+    except (*READ_ERRORS, KeyError, IndexError):
+        evidence["problems"].append("the exact compliance runner identity could not be established")
+        account, runner_arn = None, None
+    else:
+        runner_arn = f"arn:{partition}:iam::{account}:role/{aws_access.READONLY_ROLE}"
+    roles = role_sources(aws, declared, runner_arn, evidence)
+    if not roles:
+        return evidence
+    regions, problems = sts_activity.enabled_regions(aws, env["regions"])
+    evidence["problems"].extend(problems)
+    scan_start, scan_end = parse_time(window["start"]), parse_time(window["end"])
+    if any(row["last_used_at"] and in_day(row["last_used_at"], window["start"], window["end"])
+           for row in evidence["roles"]):
+        scan_start -= sts_activity.MAX_SESSION
+        retention_start = now - timedelta(days=MAX_AGE_DAYS)
+        if scan_start < retention_start:
+            scan_start = retention_start
+            evidence["problems"].append("the session lookback extends outside event history retention")
+    if readers is None:
+        readers = cross_account_readers(env, account)
+    scans, sessions = sts_activity.collect(aws, regions, roles, scan_start, scan_end, readers)
+    evidence.update(scans=scans, assumptions=sessions)
+    return evidence
+
+
+def collect(target):
+    now = datetime.now(timezone.utc)
+    window = configured_window(os.getenv("RSC_DATE"), now=now)
+    return build(Aws(os.environ["AWS_PROFILE"]), target, environment.load(), window, now, Gh())
+
+
+if __name__ == "__main__":
+    run(collect)

@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.boundary import inventory
+from collectors.aws.client import Aws
+from collectors.runtime import run
+from lib.day_window import fmt
+from tool import aws_access, environment
+
+
+def collect(target):
+    collected_at = fmt(datetime.now(timezone.utc))
+    config = environment.load()
+    account = next(account for account in config["accounts"] if account["name"] == target)
+    try:
+        account_id = aws_access.resolve_accounts(config, aws_access.snapshot_file(config))[target]
+    except (aws_access.AccessError, OSError, ValueError, TypeError, KeyError):
+        account_id = None
+    deployment = config["deployment"] or {}
+    expected_pipelines = [pipeline["name"] for pipeline in deployment.get("pipelines", [])
+                          if pipeline["account"] == target]
+    evidence = inventory(Aws(os.environ["AWS_PROFILE"]), account, account_id, config["regions"], expected_pipelines)
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": collected_at, **evidence}
+
+
+if __name__ == "__main__":
+    run(collect)

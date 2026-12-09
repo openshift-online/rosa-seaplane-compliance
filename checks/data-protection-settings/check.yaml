@@ -1,0 +1,34 @@
+id: data-protection-settings
+title: EBS and DynamoDB encryption settings
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-IBP
+  why: Reviews the AWS regional EBS encryption default and verifies encryption on existing volumes.
+- id: KSI-SVC-SIN
+  why: Checks encryption settings on EBS volumes and the KMS key class used by DynamoDB tables.
+description: Reads regional EBS encryption defaults and existing volumes, and identifies the key class of
+  each configured-region DynamoDB table. Requires default EBS encryption, encrypted volumes, and
+  customer-managed KMS keys for DynamoDB tables.
+limits:
+- Covers configured accounts and regions. DynamoDB evidence evaluates the key reported in the queried region.
+- Covers encryption at rest for EBS volumes and DynamoDB tables. Snapshots, other data stores and TLS policies require additional evidence.
+- A DynamoDB key transition or unreadable encryption metadata results in incomplete evidence for the affected table.
+rules:
+  data-protection.ebs-default-disabled:
+    kind: violation
+    title: The regional default for EBS encryption is disabled
+    fix: Enable EBS encryption by default in the affected account and region.
+  data-protection.ebs-unencrypted:
+    kind: violation
+    title: An existing EBS volume is unencrypted
+    fix: Create an encrypted replacement volume and migrate the workload using the approved procedure.
+  data-protection.dynamodb-key-not-customer-managed:
+    kind: violation
+    title: A DynamoDB table uses an AWS-owned or AWS-managed key
+    fix: Configure the table to use the approved customer-managed KMS key and verify the applied setting.
+  data-protection.evidence-unverified:
+    kind: incomplete
+    title: Storage encryption evidence could not be verified
+    fix: Verify EC2, DynamoDB and KMS metadata access and confirm any in-progress key transitions.

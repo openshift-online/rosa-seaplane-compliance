@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Compare live DynamoDB backup settings with pinned platform deployment inputs."""
+
+import base64
+import json
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws, AwsError
+from collectors.aws.dynamodb import describe_table, list_tables
+from collectors.github.commits import Gh, GhError, branch_sha, default_branch
+from collectors.runtime import CollectionError, run
+from lib.day_window import fmt
+from tool import environment
+
+ZOA_SUFFIXES = ("executions", "audit-log", "boundary-sessions", "breakglass")
+TABLE_NAME = re.compile(r"[A-Za-z0-9_.-]{3,255}")
+READ_ERRORS = (AwsError, GhError, CollectionError, OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def source_revision(gh, config):
+    deployment = config["deployment"]
+    if not deployment:
+        raise CollectionError("no regional platform deployment source")
+    repo = deployment["repository"]
+    branch = deployment["branch"] or default_branch(gh, repo)
+    return {"repository": repo, "branch": branch, "revision": branch_sha(gh, repo, branch)}
+
+
+def table_requirements(gh, source, environment_name, region):
+    path = f"deploy/{environment_name}/{region}/pipeline-regional-cluster-inputs/terraform.json"
+    endpoint = f"repos/{source['repository']}/contents/{quote(path)}?ref={source['revision']}"
+    data = gh.api(endpoint)
+    if data["path"] != path or data["type"] != "file" or data["encoding"] != "base64":
+        raise CollectionError("deployment input file identity could not be verified")
+    inputs = json.loads(base64.b64decode(data["content"].replace("\n", ""), validate=True))
+    if inputs["environment"] != environment_name:
+        raise CollectionError("deployment inputs name a different environment")
+    regional_id = inputs["regional_id"]
+    zoa_delete = inputs["zoa_dynamodb_deletion_protection"]
+    if not isinstance(regional_id, str) or not regional_id or type(zoa_delete) is not bool:
+        raise CollectionError("ZOA deployment objectives could not be read")
+    expected = [
+        {"name": f"{regional_id}-zoa-{suffix}", "require_deletion_protection": zoa_delete,
+         "require_pitr": environment_name != "ephemeral"}
+        for suffix in ZOA_SUFFIXES
+    ]
+    authz = inputs.get("authz_tables")
+    if authz is not None:
+        protect = inputs["authz_dynamodb_deletion_protection"]
+        if not isinstance(authz, dict) or len(authz) != 3 or type(protect) is not bool:
+            raise CollectionError("authorization table objectives could not be read")
+        expected.extend({"name": name, "require_deletion_protection": protect, "require_pitr": protect}
+                        for name in authz.values())
+    names = [entry["name"] for entry in expected]
+    if (not all(isinstance(name, str) and TABLE_NAME.fullmatch(name) for name in names)
+            or len(set(names)) != len(names)):
+        raise CollectionError("invalid or duplicate table name in deployment inputs")
+    return {**source, "path": path}, expected
+
+
+def backup_settings(aws, region, name):
+    doc = aws.call("dynamodb", "describe-continuous-backups", "--region", region,
+                   "--table-name", name, region=region)
+    settings = doc["ContinuousBackupsDescription"]["PointInTimeRecoveryDescription"]
+    status = settings["PointInTimeRecoveryStatus"]
+    if status not in {"ENABLED", "DISABLED"}:
+        raise CollectionError("point-in-time recovery status is unknown")
+    days = settings.get("RecoveryPeriodInDays")
+    if days is not None and (type(days) is not int or not 1 <= days <= 35):
+        raise CollectionError("invalid point-in-time recovery period")
+    return status == "ENABLED", days
+
+
+def observe_table(aws, region, expected, inventory, problems):
+    table = {**expected, "exists": None, "deletion_protection": None, "pitr": None, "recovery_days": None}
+    name = table["name"]
+    if inventory is None:
+        return table
+    table["exists"] = name in inventory
+    if not table["exists"]:
+        return table
+    try:
+        protected = describe_table(aws, region, name)["DeletionProtectionEnabled"]
+        if type(protected) is not bool:
+            raise CollectionError("unknown deletion protection status")
+        table["deletion_protection"] = protected
+    except READ_ERRORS:
+        problems.append(f"deletion protection could not be verified for table {name}")
+    try:
+        table["pitr"], table["recovery_days"] = backup_settings(aws, region, name)
+    except READ_ERRORS:
+        problems.append(f"point-in-time recovery could not be verified for table {name}")
+    return table
+
+
+def observe_region(aws, gh, source, environment_name, region):
+    evidence = {"region": region, "source": None, "tables_listed": None, "tables": [], "problems": []}
+    problems = evidence["problems"]
+    try:
+        inventory = set(list_tables(aws, region))
+        evidence["tables_listed"] = len(inventory)
+    except READ_ERRORS:
+        inventory = None
+        problems.append("DynamoDB table inventory could not be read")
+    try:
+        if source is None:
+            raise CollectionError("the deployment source revision is unavailable")
+        evidence["source"], expected = table_requirements(gh, source, environment_name, region)
+    except READ_ERRORS:
+        problems.append("DynamoDB objectives could not be established from the pinned regional deployment inputs")
+        return evidence
+    evidence["tables"] = [observe_table(aws, region, table, inventory, problems) for table in expected]
+    return evidence
+
+
+def collect(target):
+    collected_at = fmt(datetime.now(timezone.utc))
+    config = environment.load()
+    aws = Aws(os.environ["AWS_PROFILE"])
+    gh = Gh()
+    try:
+        source = source_revision(gh, config)
+    except READ_ERRORS:
+        source = None
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": collected_at,
+            "regions": [observe_region(aws, gh, source, config["name"], region) for region in config["regions"]]}
+
+
+if __name__ == "__main__":
+    run(collect)

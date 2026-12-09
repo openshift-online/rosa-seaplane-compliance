@@ -1,0 +1,64 @@
+{
+  "check": "cluster-audit-security-events",
+  "target": "example",
+  "covers_date": "2026-03-01",
+  "collected_at": "2026-03-03T00:00:00Z",
+  "window": {
+    "start": "2026-03-01T00:00:00Z",
+    "end": "2026-03-02T00:00:00Z"
+  },
+  "regions": [
+    {
+      "region": "example-region",
+      "problems": [],
+      "clusters": [
+        {
+          "name": "example-cluster",
+          "problems": [],
+          "audit": {
+            "positive_hours": [
+              {"start": "2026-03-01T00:00:00Z", "events": 5},
+              {"start": "2026-03-01T01:00:00Z", "events": 5},
+              {"start": "2026-03-01T02:00:00Z", "events": 5},
+              {"start": "2026-03-01T03:00:00Z", "events": 5},
+              {"start": "2026-03-01T04:00:00Z", "events": 5},
+              {"start": "2026-03-01T05:00:00Z", "events": 5},
+              {"start": "2026-03-01T06:00:00Z", "events": 5},
+              {"start": "2026-03-01T07:00:00Z", "events": 5},
+              {"start": "2026-03-01T08:00:00Z", "events": 5},
+              {"start": "2026-03-01T09:00:00Z", "events": 5},
+              {"start": "2026-03-01T10:00:00Z", "events": 5},
+              {"start": "2026-03-01T11:00:00Z", "events": 5},
+              {"start": "2026-03-01T12:00:00Z", "events": 5},
+              {"start": "2026-03-01T13:00:00Z", "events": 5},
+              {"start": "2026-03-01T14:00:00Z", "events": 5},
+              {"start": "2026-03-01T15:00:00Z", "events": 5},
+              {"start": "2026-03-01T16:00:00Z", "events": 5},
+              {"start": "2026-03-01T17:00:00Z", "events": 5},
+              {"start": "2026-03-01T18:00:00Z", "events": 5},
+              {"start": "2026-03-01T19:00:00Z", "events": 5},
+              {"start": "2026-03-01T20:00:00Z", "events": 5},
+              {"start": "2026-03-01T21:00:00Z", "events": 5},
+              {"start": "2026-03-01T22:00:00Z", "events": 5},
+              {"start": "2026-03-01T23:00:00Z", "events": 5}
+            ],
+            "missing_hours": [],
+            "invalid_records": 0,
+            "totals": {
+              "admission_annotations": 0,
+              "pod_host_access": 0,
+              "rbac_binding_changes": 0,
+              "network_policy_deletions": 0,
+              "external_service_writes": 0,
+              "pod_context_missing": 0,
+              "service_context_missing": 0,
+              "legacy_tokens_used": 1,
+              "invalidated_token_attempts": 0,
+              "anonymous_nonhealth": 0
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

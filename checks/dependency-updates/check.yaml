@@ -1,0 +1,37 @@
+id: dependency-updates
+title: Dependency update monitoring and backlog
+kind: state
+targets: repos
+frequency: daily
+requirements:
+- id: KSI-SCR-MON
+  why: Shows current dependency inventory and recent activity from the approved dependency updaters.
+- id: KSI-SVC-EIS
+  why: Identifies repository update queues that are older than their review target.
+description: Reads dependency manifests and updater configuration at the repository's pinned default-branch
+  revision. Measures newly proposed and merged dependency updates over 14 days and checks the age of open updates.
+limits:
+- The 14-day window measures observed update proposals and merges. It does not establish that a scan ran
+  on a day without a proposal or that every individual dependency was scanned.
+- The open queue uses a two-weekday UTC review target. Weekends are excluded. Holidays and review content
+  are outside this check.
+- Updater identities must be recognized dedicated bot accounts. An approved update proposal also establishes
+  that a centrally managed updater can reach the repository.
+- A repository with no recognized dependency manifests has no update cadence or backlog requirement in this check.
+rules:
+  dependency-updates.unmonitored:
+    kind: violation
+    title: A repository with dependency manifests has no observed updater
+    fix: Configure an approved updater for the repository and confirm that it publishes dependency update proposals.
+  dependency-updates.stale-activity:
+    kind: violation
+    title: No dependency update was proposed or merged in the observation window
+    fix: Verify the updater can read manifests and publish proposals. Review the updater run history for gaps.
+  dependency-updates.overdue:
+    kind: violation
+    title: An open dependency update exceeded its review age target
+    fix: Review and merge, close, or supersede the update through the normal review process.
+  dependency-updates.evidence-unverified:
+    kind: incomplete
+    title: Dependency monitoring evidence could not be fully read
+    fix: Verify read access to the pinned source tree, updater configuration and pull request history.

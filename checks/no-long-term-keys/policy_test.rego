@@ -9,26 +9,33 @@ clean := {
 	"target_type": "aws-account",
 	"collection": {"complete": true, "source": "credential-report", "generated_at": "2026-01-01T00:00:00Z"},
 	"principals": [
-		{"principal_type": "root", "name": "<root>", "credentials": [{"credential_type": "access-key", "long_term": true, "active": false}]},
-		{"principal_type": "iam-user", "name": "svc", "credentials": [
-			{"credential_type": "access-key", "long_term": true, "active": false},
-			{"credential_type": "access-key", "long_term": true, "active": false},
-		]},
+		{"principal_type": "root", "name": "root", "credentials": [key(false)], "console_password_enabled": false, "access_key_present": false},
+		user("svc", [key(false), key(false)]),
 	],
 }
 
 key(active) := {"credential_type": "access-key", "long_term": true, "active": active}
 
-test_inactive_keys_pass if {
+user(name, credentials) := {"principal_type": "iam-user", "name": name, "credentials": credentials, "console_password_enabled": false}
+
+inventory(principals) := object.union(clean, {"principals": principals})
+
+test_no_passwords_and_no_active_keys_pass if {
 	count(deny) == 0 with input as clean
 }
 
-test_no_principals_is_valid_when_the_collection_is_complete if {
-	count(deny) == 0 with input as object.union(clean, {"principals": []})
+test_root_only_inventory_is_valid if {
+	count(deny) == 0 with input as inventory([clean.principals[0]])
+}
+
+test_no_principals_is_incomplete if {
+	violations := deny with input as inventory([])
+	some msg in violations
+	contains(msg, "[rule: credentials.inventory-incomplete]")
 }
 
 test_active_long_term_key_is_denied_and_named if {
-	i := object.union(clean, {"principals": [{"principal_type": "iam-user", "name": "svc", "credentials": [key(true)]}]})
+	i := inventory([clean.principals[0], user("svc", [key(true)])])
 	violations := deny with input as i
 	count(violations) == 1
 	some msg in violations
@@ -38,14 +45,43 @@ test_active_long_term_key_is_denied_and_named if {
 }
 
 test_root_with_an_active_key_is_denied if {
-	i := object.union(clean, {"principals": [{"principal_type": "root", "name": "<root>", "credentials": [key(true)]}]})
+	root := object.union(clean.principals[0], {"credentials": [key(true)], "access_key_present": true})
+	i := inventory([root])
 	violations := deny with input as i
+	count(violations) == 1
 	some msg in violations
 	contains(msg, "root")
+	contains(msg, "[rule: credentials.long-term-active]")
+}
+
+test_root_key_present_without_an_active_key_is_denied if {
+	root := object.union(clean.principals[0], {"access_key_present": true})
+	violations := deny with input as inventory([root])
+	count(violations) == 1
+	some msg in violations
+	contains(msg, "[rule: credentials.root-key-present]")
+}
+
+test_root_console_password_is_denied if {
+	root := object.union(clean.principals[0], {"console_password_enabled": true})
+	violations := deny with input as inventory([root])
+	count(violations) == 1
+	some msg in violations
+	contains(msg, "root")
+	contains(msg, "[rule: credentials.console-password-enabled]")
+}
+
+test_iam_user_console_password_is_denied if {
+	password_user := object.union(clean.principals[1], {"console_password_enabled": true})
+	violations := deny with input as inventory([clean.principals[0], password_user])
+	count(violations) == 1
+	some msg in violations
+	contains(msg, "svc")
+	contains(msg, "[rule: credentials.console-password-enabled]")
 }
 
 test_two_active_keys_are_one_denial_that_says_two if {
-	i := object.union(clean, {"principals": [{"principal_type": "iam-user", "name": "svc", "credentials": [key(true), key(true)]}]})
+	i := inventory([clean.principals[0], user("svc", [key(true), key(true)])])
 	violations := deny with input as i
 	count(violations) == 1
 	some msg in violations
@@ -53,16 +89,13 @@ test_two_active_keys_are_one_denial_that_says_two if {
 }
 
 test_each_principal_is_reported_separately if {
-	i := object.union(clean, {"principals": [
-		{"principal_type": "iam-user", "name": "a", "credentials": [key(true)]},
-		{"principal_type": "iam-user", "name": "b", "credentials": [key(true)]},
-	]})
+	i := inventory([clean.principals[0], user("a", [key(true)]), user("b", [key(true)])])
 	count(deny) == 2 with input as i
 }
 
 test_an_active_short_lived_credential_is_not_a_finding if {
 	cred := {"credential_type": "session-token", "long_term": false, "active": true}
-	i := object.union(clean, {"principals": [{"principal_type": "iam-user", "name": "svc", "credentials": [cred]}]})
+	i := inventory([clean.principals[0], user("svc", [cred])])
 	count(deny) == 0 with input as i
 }
 
@@ -81,6 +114,30 @@ test_incomplete_collection_with_no_principals_is_still_denied if {
 test_missing_collection_block_is_denied if {
 	i := json.remove(clean, ["collection"])
 	count(deny) >= 1 with input as i
+}
+
+test_missing_generation_time_is_incomplete if {
+	i := json.remove(clean, [["collection", "generated_at"]])
+	violations := deny with input as i
+	some msg in violations
+	contains(msg, "[rule: credentials.inventory-incomplete]")
+}
+
+test_missing_root_summary_does_not_hide_an_active_user_key if {
+	root := json.remove(clean.principals[0], ["console_password_enabled", "access_key_present"])
+	violations := deny with input as inventory([root, user("svc", [key(true)])])
+	count(violations) == 2
+	some incomplete in violations
+	contains(incomplete, "[rule: credentials.inventory-incomplete]")
+	some active in violations
+	contains(active, "[rule: credentials.long-term-active]")
+}
+
+test_unavailable_iam_user_password_status_is_incomplete if {
+	user_without_status := json.remove(clean.principals[1], ["console_password_enabled"])
+	violations := deny with input as inventory([clean.principals[0], user_without_status])
+	some msg in violations
+	contains(msg, "[rule: credentials.inventory-incomplete]")
 }
 
 test_ignores_other_ars_evidence if {

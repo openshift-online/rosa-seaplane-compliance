@@ -36,7 +36,7 @@ def available(env_dir: Path = ENV_DIR) -> list:
 
 
 def load(name: str = None, environ: dict = None, env_dir: Path = ENV_DIR) -> dict:
-    """{name, regions, snapshot, saml_role, accounts: [{name, snapshot_path}]}."""
+    """Load account snapshot paths, scoped evidence sources and deployment settings."""
     environ = os.environ if environ is None else environ
     name = name or environ.get("RSC_ENV") or DEFAULT_ENV
     path = env_dir / f"{name}.yaml"
@@ -50,14 +50,62 @@ def load(name: str = None, environ: dict = None, env_dir: Path = ENV_DIR) -> dic
             raise EnvironmentError_(f"{path.name}: missing {key}")
     if not re.fullmatch(r"[a-z0-9-]+", str(doc["snapshot"])):
         raise EnvironmentError_(f"{path.name}: bad snapshot name")
+    regions = list(doc.get("regions") or [])
     accounts = []
     for account, spec in doc["accounts"].items():
         if not re.fullmatch(r"[a-z0-9-]+", account) or not (spec or {}).get("snapshot-path"):
             raise EnvironmentError_(f"{path.name}: account {account!r} needs a name and a snapshot-path")
-        accounts.append({"name": account, "snapshot_path": spec["snapshot-path"]})
-    return {"name": name, "repos": list(doc.get("repos") or []), "regions": list(doc.get("regions") or []), "snapshot": doc["snapshot"],
+        query_groups = _log_query_groups(spec.get("log-query-groups", {}), regions, path.name, account)
+        execution_tables = _zoa_execution_tables(spec.get("zoa-execution-tables", {}), regions, path.name, account)
+        accounts.append({"name": account, "snapshot_path": spec["snapshot-path"], "log_query_groups": query_groups,
+                         "zoa_execution_tables": execution_tables})
+    repos = list(doc.get("repos") or [])
+    return {"name": name, "repos": repos, "regions": regions, "snapshot": doc["snapshot"],
             "saml_role": doc["saml-role"], "accounts": accounts,
+            "records": _records(doc.get("records"), path.name),
             "deployment": _deployment(doc.get("deployment"), [a["name"] for a in accounts], path.name)}
+
+
+def _records(block, filename):
+    if block is None:
+        return None
+    required = {"repository", "registers"}
+    if (not isinstance(block, dict) or not required <= block.keys() or block.keys() - (required | {"branch"})
+            or not isinstance(block["repository"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", block["repository"])
+            or not isinstance(block["registers"], str)
+            or not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)*", block["registers"])):
+        raise EnvironmentError_(f"{filename}: records needs a GitHub repository and a relative registers directory")
+    branch = block.get("branch")
+    if branch is not None and not isinstance(branch, str):
+        raise EnvironmentError_(f"{filename}: records.branch must be a branch name or empty")
+    return {**block, "branch": (branch or "").strip() or "main"}
+
+
+def _log_query_groups(groups, regions, filename, account):
+    label = f"{filename}: {account}.log-query-groups"
+    if not isinstance(groups, dict):
+        raise EnvironmentError_(f"{label} must map regions to log-group names")
+    for region, names in groups.items():
+        if not isinstance(region, str) or region not in regions or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+", region):
+            raise EnvironmentError_(f"{label} names an invalid or undeclared region")
+        if not isinstance(names, list) or not names or any(
+                not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9./_#-]{1,512}", name)
+                for name in names):
+            raise EnvironmentError_(f"{label}.{region} must list exact log-group names")
+        if len(set(names)) != len(names):
+            raise EnvironmentError_(f"{label}.{region} lists a log group twice")
+    return groups
+
+
+def _zoa_execution_tables(tables, regions, filename, account):
+    label = f"{filename}: {account}.zoa-execution-tables"
+    if not isinstance(tables, dict) or any(
+            region not in regions or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+", str(region))
+            or not isinstance(table, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", table)
+            for region, table in tables.items()):
+        raise EnvironmentError_(f"{label} must map configured AWS regions to exact table names")
+    return tables
 
 
 def _deployment(block, account_names: list, filename: str):
@@ -197,12 +245,18 @@ if __name__ == "__main__":
     main()
 
 
-def targets(env, kind):
+def targets(env, kind, account=None):
     dep = env.get("deployment") or {}
     if kind == "repos":
-        return [{"name": name, "account": None} for name in env["repos"]]
+        repos = {name: {"name": name, "account": None} for name in env["repos"]}
+        records = env.get("records")
+        if records:
+            name = records["repository"]
+            repos[name] = {"name": name, "account": None, "branch": records["branch"]}
+        return list(repos.values())
     if kind == "accounts":
-        return [{"name": a["name"], "account": a["name"]} for a in env["accounts"]]
+        return [{"name": a["name"], "account": a["name"]} for a in env["accounts"]
+                if account is None or a["name"] == account]
     if kind == "pipelines":
         return dep.get("pipelines", [])
     if kind == "clusters":

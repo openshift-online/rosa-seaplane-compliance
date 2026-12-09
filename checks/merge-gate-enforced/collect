@@ -31,3 +31,4 @@ collect_repo() {
 }
 
 collect_repo "$1" "${RSC_OUT}"
+python3 "${RSC_ROOT}/checks/merge-gate-enforced/register_history.py" "${RSC_OUT}"

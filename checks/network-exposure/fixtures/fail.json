@@ -1,0 +1,59 @@
+{
+  "check": "network-exposure",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "register": {
+    "repository": "example/private-records",
+    "path": "compliance/registers/entry-points.yaml",
+    "branch": "main",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "expired_ids": [],
+  "problems": [],
+  "regions": [
+    {
+      "region": "us-east-1",
+      "problems": [],
+      "expected": [
+        {
+          "id": "public-api",
+          "name": "example-api",
+          "hostnames": [
+            "api.example.com"
+          ],
+          "allow_default": false,
+          "transport": "tls",
+          "authentication": "aws-iam",
+          "required_controls": [
+            "stage-throttling"
+          ]
+        }
+      ],
+      "apis": [
+        {
+          "name": "example-api",
+          "default_endpoint": true,
+          "aliases_complete": true,
+          "stages_complete": true,
+          "stages": [
+            {
+              "name": "example-stage",
+              "hostnames": [
+                "api.example.com"
+              ],
+              "transport": "mtls",
+              "routes": {
+                "iam": 2,
+                "other": 1
+              },
+              "controls": {
+                "stage-throttling": true
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

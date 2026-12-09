@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Read CloudTrail file validation, encryption, and destination protections."""
+import os
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws.client import Aws, AwsError
+from collectors.runtime import CollectionError, mask_account_ids, run
+from lib.day_window import fmt
+from tool import aws_access, environment
+
+LOG_GROUP_ARN = re.compile(r"arn:aws[a-z-]*:logs:([a-z0-9-]+):[0-9]{12}:log-group:([A-Za-z0-9._/#-]+)(?::\*)?")
+PUBLIC_GROUPS = {f"http://acs.amazonaws.com/groups/global/{group}" for group in ("AllUsers", "AuthenticatedUsers")}
+BLOCK_SETTINGS = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
+READ_ERRORS = (AwsError, CollectionError, KeyError, TypeError, ValueError, AttributeError, OSError)
+
+
+def read(aws, region, service, action, *options):
+    result = aws.call(service, action, "--region", region, *options, region=region)
+    if not isinstance(result, dict):
+        raise CollectionError(f"invalid {action} response")
+    return result
+
+
+def entries(doc, field):
+    values = doc.get(field)
+    if not isinstance(values, list) or any(not isinstance(row, dict) for row in values) or doc.get("NextToken") or doc.get("nextToken"):
+        raise CollectionError(f"invalid or incomplete inventory for {field}")
+    return values
+
+
+def boolean(value):
+    if type(value) is not bool:
+        raise CollectionError("expected an AWS boolean")
+    return value
+
+
+def configured(doc, key):
+    value = doc.get(key)
+    if value is not None and not isinstance(value, str):
+        raise CollectionError(f"invalid AWS field {key}")
+    return bool(value)
+
+
+def log_group(aws, arn):
+    match = LOG_GROUP_ARN.fullmatch(arn)
+    if not match:
+        raise CollectionError("invalid log group reference")
+    region, name = match.groups()
+    inventory = entries(read(aws, region, "logs", "describe-log-groups", "--log-group-name-prefix", name),
+                        "logGroups")
+    expected = arn.removesuffix(":*")
+    matches = [
+        item for item in inventory
+        if item.get("logGroupName") == name
+        and any(str(item.get(key, "")).removesuffix(":*") == expected for key in ("arn", "logGroupArn"))
+    ]
+    if len(matches) != 1:
+        raise CollectionError("referenced CloudWatch log group is not visible")
+    item = matches[0]
+    retention = item.get("retentionInDays")
+    if retention is not None and (type(retention) is not int or retention <= 0):
+        raise CollectionError("invalid log group retention")
+    return {"customer_key": configured(item, "kmsKeyId"), "retention_days": retention}
+
+
+def public_blocks(aws, region, bucket_args):
+    try:
+        config = read(aws, region, "s3api", "get-public-access-block", *bucket_args)["PublicAccessBlockConfiguration"]
+    except AwsError as error:
+        if "NoSuchPublicAccessBlockConfiguration" in str(error):
+            return {key: False for key in BLOCK_SETTINGS}
+        raise
+    return {key: boolean(config.get(key)) for key in BLOCK_SETTINGS}
+
+
+def bucket_policy_public(aws, region, bucket_args):
+    try:
+        status = read(aws, region, "s3api", "get-bucket-policy-status", *bucket_args)["PolicyStatus"]
+    except AwsError as error:
+        if "NoSuchBucketPolicy" in str(error):
+            return False
+        raise
+    return boolean(status.get("IsPublic"))
+
+
+def bucket_state(aws, region, bucket, problems, name, owner=None):
+    result = {"blocks_public": None, "policy_public": None, "public_acl": None}
+    bucket_args = ("--bucket", bucket)
+    if owner:
+        bucket_args += ("--expected-bucket-owner", owner)
+    blocks = {}
+    try:
+        blocks = public_blocks(aws, region, bucket_args)
+        result["blocks_public"] = all(blocks.values())
+    except READ_ERRORS:
+        problems.append(f"bucket public-access settings could not be read for {name}")
+    try:
+        result["policy_public"] = bucket_policy_public(aws, region, bucket_args)
+    except READ_ERRORS:
+        problems.append(f"bucket policy public status could not be read for {name}")
+    if blocks.get("IgnorePublicAcls") is not True:
+        try:
+            grants = entries(read(aws, region, "s3api", "get-bucket-acl", *bucket_args), "Grants")
+            result["public_acl"] = any(grant["Grantee"].get("URI") in PUBLIC_GROUPS for grant in grants)
+        except READ_ERRORS:
+            problems.append(f"bucket ACL could not be read for {name}")
+    return result
+
+
+def trail_state(aws, trail, problems, archive_bucket):
+    name = mask_account_ids(trail["Name"])
+    home = trail["HomeRegion"]
+    result = {"name": name, "organization": trail.get("IsOrganizationTrail") is True,
+              "logging": None, "file_validation": None,
+              "cloudwatch_configured": None, "cloudwatch": None, "bucket": None}
+    try:
+        result["file_validation"] = boolean(trail.get("LogFileValidationEnabled"))
+    except CollectionError:
+        problems.append(f"log-file validation could not be determined for {name}")
+    try:
+        status = read(aws, home, "cloudtrail", "get-trail-status", "--name", trail["TrailARN"])
+        result["logging"] = boolean(status.get("IsLogging"))
+    except READ_ERRORS:
+        problems.append(f"trail status could not be read for {name}")
+    try:
+        result["cloudwatch_configured"] = configured(trail, "CloudWatchLogsLogGroupArn")
+        if result["cloudwatch_configured"]:
+            result["cloudwatch"] = log_group(aws, trail["CloudWatchLogsLogGroupArn"])
+    except READ_ERRORS:
+        problems.append(f"CloudWatch log group encryption and retention could not be verified for {name}")
+    bucket = trail.get("S3BucketName")
+    if isinstance(bucket, str) and bucket:
+        if result["organization"] and bucket == archive_bucket:
+            result["bucket_evidence_target"] = "central"
+        else:
+            result["bucket"] = bucket_state(aws, home, bucket, problems, name)
+    else:
+        problems.append(f"S3 delivery destination could not be identified for {name}")
+    return result
+
+
+def observe_region(aws, region, archive_bucket=None):
+    observation = {"region": region, "inventory_complete": False, "trails": [], "problems": []}
+    problems = observation["problems"]
+    try:
+        trails = entries(read(aws, region, "cloudtrail", "describe-trails", "--include-shadow-trails"), "trailList")
+    except READ_ERRORS:
+        problems.append("CloudTrail trail inventory could not be read")
+        return observation
+    observation["inventory_complete"] = True
+    seen = set()
+    for trail in trails:
+        if trail.get("HomeRegion") != region and trail.get("IsMultiRegionTrail") is False:
+            continue
+        identifiers = [trail.get(key) for key in ("TrailARN", "Name", "HomeRegion")]
+        if not all(isinstance(value, str) and value for value in identifiers):
+            observation["inventory_complete"] = False
+            problems.append("CloudTrail inventory contained a trail without an identity or home region")
+            continue
+        if identifiers[0] in seen:
+            continue
+        seen.add(identifiers[0])
+        observation["trails"].append(trail_state(aws, trail, problems, archive_bucket))
+    return observation
+
+
+def collect(target):
+    env = environment.load()
+    profile = os.environ["AWS_PROFILE"]
+    aws = Aws(profile)
+    try:
+        archive = aws_access.audit_archive()
+    except aws_access.AccessError as error:
+        raise CollectionError(str(error)) from None
+    archive_bucket = archive["bucket"] if archive else None
+    evidence = {"check": os.environ["RSC_CHECK"], "target": target,
+                "collected_at": fmt(datetime.now(timezone.utc)),
+                "regions": [observe_region(aws, region, archive_bucket) for region in env["regions"]]}
+    if archive and target == "central" and env["regions"]:
+        problems = []
+        archive_aws = Aws(aws_access.AUDIT_ARCHIVE_PROFILE)
+        settings = bucket_state(archive_aws, env["regions"][0], archive_bucket, problems,
+                                archive_bucket, archive["owner"])
+        evidence["shared_archive"] = {"name": archive_bucket, "settings": settings, "problems": problems}
+    return evidence
+
+
+if __name__ == "__main__":
+    run(collect)

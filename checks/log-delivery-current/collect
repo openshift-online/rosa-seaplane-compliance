@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Compare CloudWatch delivery and logged records with gateway request activity."""
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import logs_insights
+from collectors.aws.client import Aws, AwsError
+from collectors.aws.metric_counts import read_daily_count, read_gateway_counts
+from collectors.runtime import CollectionError, run
+from lib.day_window import configured_window, fmt, parse_time
+from tool import environment
+
+SOURCES = {
+    "regional-api": "/aws/api-gateway/regional/prod/access",
+    "regional-rhobs": "/aws/api-gateway/regional-rhobs/prod/access",
+}
+PERIOD = 300
+
+
+def count_log_intervals(aws, region, window, group):
+    result = logs_insights.query(aws, region=region, log_group=group, start=window["start"],
+                                end=window["end"], expression=f"stats count(*) as events by bin({PERIOD // 60}m) as interval",
+                                aggregate=True)
+    start, end = (parse_time(window[key]) for key in ("start", "end"))
+    counts = {}
+    try:
+        for row in result["rows"]:
+            time = parse_time(row["interval"])
+            count = int(row["events"])
+            if not start <= time < end or (time - start).total_seconds() % PERIOD or time in counts or count <= 0:
+                raise ValueError
+            counts[time] = count
+        if sum(counts.values()) == result["statistics"]["recordsMatched"]:
+            return counts
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise CollectionError("access-log counts could not be verified by interval")
+
+
+def inspect_source(aws, region, window, api, group, scoped_groups):
+    source = {"api": api, "log_group": group, "requests": None, "events": None,
+              "ingested": None, "traffic_intervals": None, "traffic_intervals_without_logs": None, "problems": []}
+    activity = set()
+    try:
+        requests = read_gateway_counts(aws, region, window, api, PERIOD)
+        if requests:
+            source["requests"] = sum(requests.values())
+            activity = {time for time, count in requests.items() if count > 0}
+            source["traffic_intervals"] = len(activity)
+    except (AwsError, CollectionError, ValueError):
+        source["problems"].append("API Gateway Count was unavailable")
+    try:
+        source["ingested"] = read_daily_count(aws, region, window, "AWS/Logs", "IncomingLogEvents", "Sum",
+                                               (f"Name=LogGroupName,Value={group}",))
+    except (AwsError, CollectionError, ValueError):
+        source["problems"].append("IncomingLogEvents was unavailable")
+    if group not in scoped_groups:
+        source["problems"].append("stage access-log group is outside the configured query scope")
+        return source
+    try:
+        logged = count_log_intervals(aws, region, window, group)
+        source["events"] = sum(logged.values())
+        if source["traffic_intervals"] is not None:
+            source["traffic_intervals_without_logs"] = len(activity - logged.keys())
+    except (AwsError, CollectionError, KeyError, TypeError, ValueError):
+        source["problems"].append("the access-log query did not yield a verified event count")
+    return source
+
+
+def collect(target):
+    env = environment.load()
+    window = configured_window(os.getenv("RSC_DATE"))
+    account = next(item for item in env["accounts"] if item["name"] == target)
+    aws = Aws(os.environ["AWS_PROFILE"])
+    regions = [
+        {"region": region, "sources": [
+            inspect_source(aws, region, window, api, group, account["log_query_groups"].get(region, []))
+            for api, group in SOURCES.items()
+        ]}
+        for region in env["regions"]
+    ]
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+            "covers_date": window["covers_date"], "regions": regions}
+
+
+if __name__ == "__main__":
+    run(collect)

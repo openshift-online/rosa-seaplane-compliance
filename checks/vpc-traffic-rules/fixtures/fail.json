@@ -1,0 +1,35 @@
+{
+  "check": "vpc-traffic-rules",
+  "target": "example",
+  "collected_at": "2026-03-01T00:00:00Z",
+  "register": {
+    "repository": "example/private-records",
+    "path": "compliance/registers/network-paths.yaml",
+    "branch": "main",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "expired_ids": [],
+  "problems": [],
+  "regions": [
+    {
+      "region": "us-east-1",
+      "problems": [],
+      "groups": [
+        {
+          "id": "sg-example",
+          "open_default": true,
+          "public_egress": true
+        }
+      ],
+      "paths": [
+        {
+          "id": "private-endpoint",
+          "action": "allow",
+          "routed": true,
+          "full_access": true
+        }
+      ]
+    }
+  ]
+}

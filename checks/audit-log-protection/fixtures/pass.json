@@ -1,0 +1,30 @@
+{
+  "collected_at": "2026-03-02T03:00:00Z",
+  "target": "example",
+  "check": "audit-log-protection",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "inventory_complete": true,
+      "problems": [],
+      "trails": [
+        {
+          "name": "example-trail",
+          "organization": false,
+          "logging": true,
+          "file_validation": true,
+          "cloudwatch_configured": true,
+          "cloudwatch": {
+            "customer_key": true,
+            "retention_days": 365
+          },
+          "bucket": {
+            "blocks_public": true,
+            "policy_public": false,
+            "public_acl": null
+          }
+        }
+      ]
+    }
+  ]
+}

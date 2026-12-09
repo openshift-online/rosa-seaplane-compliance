@@ -29,10 +29,17 @@ class Normalize(unittest.TestCase):
         principals = credential_report_principals(report("<root_account>,arn:x,not_supported,false,false,N/A"))
         self.assertEqual(len(principals), 1)
 
-    def test_passwords_and_arns_are_not_recorded(self):
-        text = json.dumps(credential_report_principals(report("<root_account>,arn:aws:iam::x:root,true,false,false,N/A", "u,arn:aws:iam::x:user/u,true,false,false,N/A")))
-        self.assertNotIn("arn:", text)
-        self.assertNotIn("password", text)
+    def test_records_only_the_iam_user_password_status(self):
+        root, user = credential_report_principals(report(
+            "<root_account>,arn:x,not_supported,false,false,N/A", "u,arn:y,true,false,false,N/A"))
+        self.assertNotIn("arn:", json.dumps([root, user]))
+        self.assertNotIn("console_password_enabled", root)
+        self.assertIs(user["console_password_enabled"], True)
+
+    def test_unavailable_password_status_is_not_reported_as_disabled(self):
+        _, user = credential_report_principals(report(
+            "<root_account>,arn:x,not_supported,false,false,N/A", "u,arn:y,N/A,false,false,N/A"))
+        self.assertNotIn("console_password_enabled", user)
 
     def test_report_without_a_root_row_is_not_a_complete_inventory(self):
         with self.assertRaises(ReportError):
@@ -50,6 +57,11 @@ class Normalize(unittest.TestCase):
     def test_unexpected_boolean_fails(self):
         with self.assertRaises(ReportError):
             credential_report_principals(report("<root_account>,arn:x,not_supported,maybe,false,N/A"))
+
+    def test_truncated_user_row_cannot_turn_a_missing_key_status_into_inactive(self):
+        with self.assertRaises(ReportError):
+            credential_report_principals(report("<root_account>,arn:x,not_supported,false,false,N/A",
+                                                "svc,arn:y,false,false"))
 
     def test_not_applicable_values_mean_not_active(self):
         principals = credential_report_principals(report("<root_account>,arn:x,not_supported,N/A,not_supported,N/A"))

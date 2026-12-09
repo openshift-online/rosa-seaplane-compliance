@@ -1,0 +1,33 @@
+id: cluster-direct-writes
+title: Kubernetes API write activity
+kind: event
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CMT-LMC
+  why: Collects evidence of Kubernetes changes and interactive operations from the cluster audit stream.
+- id: KSI-MLA-RVL
+  why: Reviews daily cluster write activity and verifies positive audit evidence each hour.
+description: Reviews successful Kubernetes API writes and interactive operations over the selected UTC day.
+  Matches activity to reviewed scopes or audited lifecycles and flags anonymous writes and gaps in coverage.
+limits:
+- Covers declared EKS audit groups and completed API responses. Interactive connections count when the audit stream records their completion.
+- TokenReview and SubjectAccessReview requests remain part of the audit stream totals. Kubernetes answers these requests without persisting an object, so they are excluded from write counts.
+- CloudWatch groups writes by authenticated identity, operation, target and whether the caller impersonated another user. The policy matches each group to reviewed controller scopes within their validity windows.
+- Namespace controller cleanup and garbage collection during teardown are verified against the successful deletion and finalization of the same namespace UID. The evidence records the two lifecycle audit IDs and the verified write count.
+- Private evidence stores aggregate traffic counts and links writes under ZOA execution identities to the matching Trusted Action record by execution ID, cluster, mode and request time. The execution's application revision identifies the action definition in effect at dispatch.
+- Temporary Trusted Action roles, service accounts, Jobs, credential Secrets and Job pod cleanup are verified against the reviewed action rules and the audited execution lifecycle.
+- Operator approvals require a reviewed record tied to the exact Kubernetes audit ID, actor and target. Impersonated operations must also match the recorded effective identity.
+rules:
+  cluster-writes.evidence-incomplete:
+    kind: incomplete
+    title: Write audit evidence is incomplete
+    fix: Verify query access, audit logging, hourly delivery and the audit fields for the affected cluster.
+  cluster-writes.approval-unverified:
+    kind: incomplete
+    title: Approval for observed writes has not been verified
+    fix: Reconcile the writes against reviewed identity, controller scope and operator approval records.
+  cluster-writes.anonymous:
+    kind: violation
+    title: An anonymous request successfully performed a mutating or interactive operation
+    fix: Review the affected API audit stream and require authenticated authorization on the exposed operation.

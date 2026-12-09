@@ -1,24 +1,25 @@
 // Shape of the evidence no-long-term-keys is evaluated against: the credentials
 // each principal holds in one target (an AWS account today), as collected by
 // collect. Matches fixtures/.
-//
-// Only machine credentials are recorded (access keys, tokens). Passwords and MFA
-// belong to people and are out of scope for this control.
-check: string
-collected_at:           string
+check:        string
+collected_at: string
 // Logical name of the target (e.g. "regional"), never an account ID.
 target:      string
 target_type: string
 collection: {
-	// False when the inventory could not be read in full. An incomplete collection
-	// must never pass. Zero principals with complete: true is valid.
-	complete:     bool
-	source:       string
-	generated_at: string
+	// Whether the credential report was read. The policy also checks the required fields.
+	complete:             bool
+	source:               string
+	generated_at?:        string
+	root_summary_error?:  string
+	principals_observed?: int & >=0
 }
 principals: [...{
-	principal_type: string
-	name:           string
+	principal_type:            string
+	name:                      string
+	console_password_enabled?: bool
+	// Root only. This includes inactive keys.
+	access_key_present?: bool
 	credentials: [...{
 		credential_type: string
 		long_term:       bool

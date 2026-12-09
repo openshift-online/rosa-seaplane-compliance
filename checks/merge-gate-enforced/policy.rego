@@ -67,3 +67,31 @@ deny contains msg if {
 		[input.repository, input.branch],
 	))
 }
+
+deny contains msg if {
+	applies
+	some change in input.register_history.changes
+	change.pull_request == null
+	msg := with_rule("merge-gate.register-change-bypassed", sprintf("%s: latest change to %s (%s) has no merged PR on %s", [input.repository, change.path, change.commit, input.branch]))
+}
+
+deny contains msg if {
+	applies
+	some change in input.register_history.changes
+	change.pull_request != null
+	not approved_tide_merge(change)
+	msg := with_rule("merge-gate.register-change-bypassed", sprintf("%s: latest change to %s (PR #%d) lacks a Tide merge with Prow labels and independent OWNERS approval", [input.repository, change.path, change.pull_request]))
+}
+
+approved_tide_merge(change) if {
+	change.tide_merged
+	"approved" in change.prow_labels
+	"lgtm" in change.prow_labels
+	is_string(change.owner_approver)
+}
+
+deny contains msg if {
+	applies
+	some problem in input.register_history.problems
+	msg := with_rule("merge-gate.register-history-unverified", sprintf("%s: %s", [input.repository, problem]))
+}

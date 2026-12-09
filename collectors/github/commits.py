@@ -6,8 +6,9 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from urllib.parse import quote
 
-from collectors.runtime import mask_account_ids
+from collectors.runtime import CollectionError, mask_account_ids
 from lib.day_window import parse_time, utc_iso
 
 MAX_PR_PAGES = 20
@@ -94,6 +95,15 @@ def read_head(gh: Gh, repo: str, branch: str) -> dict:
     if not SHA_RE.match(sha) or not when:
         raise CollectionError(f"cannot read the head of {branch}")
     return {"sha": sha, "committed_at": utc_iso(when)}
+
+
+def branch_sha(gh: Gh, repo: str, branch: str) -> str:
+    data = gh.api(f"repos/{repo}/git/ref/heads/{quote(branch, safe='')}")
+    commit = data.get("object") or {}
+    sha = commit.get("sha", "")
+    if data.get("ref") != f"refs/heads/{branch}" or commit.get("type") != "commit" or not SHA_RE.fullmatch(sha):
+        raise CollectionError(f"cannot pin GitHub branch {branch}")
+    return sha
 
 
 class Containment:

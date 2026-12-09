@@ -1,0 +1,61 @@
+{
+  "check": "compute-hardening",
+  "target": "example",
+  "collected_at": "2026-01-03T10:00:00Z",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "problems": [],
+      "instances": [
+        {
+          "id": "i-example-node",
+          "metadata_tokens_required": false,
+          "karpenter": true,
+          "launch_template": {
+            "id": "lt-example",
+            "version": 2
+          }
+        },
+        {
+          "id": "i-example-direct",
+          "metadata_tokens_required": true,
+          "karpenter": false,
+          "launch_template": null
+        }
+      ],
+      "launch_templates": [
+        {
+          "id": "lt-example",
+          "version": 2,
+          "metadata_tokens_required": false
+        }
+      ],
+      "services": [
+        {
+          "cluster": "example-cluster",
+          "name": "example-service",
+          "revisions": [
+            "example-task:3"
+          ]
+        }
+      ],
+      "task_definitions": [
+        {
+          "revision": "example-task:3",
+          "host_namespaces": [
+            "network",
+            "process",
+            "IPC"
+          ],
+          "containers": [
+            {
+              "name": "example",
+              "privileged": true,
+              "read_only_root": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

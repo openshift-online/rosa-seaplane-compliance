@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.github.commits import Gh, GhError, branch_sha, default_branch
+from collectors.github.dependency_updates import declared_updaters, inventory, open_weekdays, read_updates
+from collectors.github.source_tree import checkout
+from collectors.runtime import CollectionError, run
+from lib.day_window import parse_time, utc_iso
+from tool import environment
+
+WINDOW_DAYS = 14
+REVIEW_WEEKDAYS = 2
+
+
+def collect(target, gh=None, now=None, config=None):
+    gh = gh or Gh()
+    now = now or datetime.now(timezone.utc).replace(microsecond=0)
+    config = config or environment.load()
+    start = now - timedelta(days=WINDOW_DAYS)
+    branch = default_branch(gh, target)
+    revision = branch_sha(gh, target, branch)
+    applicable = target in config["repos"]
+    manifests, updaters, source_problems = [], [], []
+    history, history_problems, queue, queue_problems = [], [], [], []
+    if applicable:
+        try:
+            with checkout(target, revision) as root:
+                manifests = inventory(root)
+                updaters, source_problems = declared_updaters(root)
+        except (CollectionError, OSError, GhError):
+            source_problems.append("could not read the pinned dependency manifests and updater configuration")
+        history, history_problems = read_updates(gh, target, branch, start=start)
+        queue, queue_problems = read_updates(gh, target, branch, open_only=True)
+    ongoing = [row for row in queue if parse_time(row["created_at"]) <= now]
+    proposed = [row for row in history if start <= parse_time(row["created_at"]) < now]
+    merged = [row for row in history if row["merged_at"] and start <= parse_time(row["merged_at"]) < now]
+    for row in ongoing:
+        row["open_weekdays"] = open_weekdays(parse_time(row["created_at"]), now)
+    ongoing.sort(key=lambda row: (row["created_at"], row["number"]))
+    return {
+        "check": "dependency-updates", "target": target, "collected_at": utc_iso(now), "applicable": applicable,
+        "source": {"branch": branch, "revision": revision, "complete": not source_problems},
+        "window": {"start": utc_iso(start), "end": utc_iso(now)},
+        "manifests": manifests, "configured_updaters": updaters,
+        "activity": {"proposed": proposed, "merged": merged, "complete": not history_problems},
+        "queue": {"open": ongoing, "complete": not queue_problems,
+                  "oldest": ongoing[0]["number"] if ongoing else None},
+        "review_weekdays": REVIEW_WEEKDAYS,
+        "problems": sorted(set(source_problems + history_problems + queue_problems)),
+    }
+
+
+if __name__ == "__main__":
+    run(collect)

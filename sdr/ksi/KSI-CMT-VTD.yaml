@@ -3,11 +3,13 @@ owner: platform-team
 reviewed: false
 measures: >-
   We check default-branch protection, independent approval and required statuses on merged PRs.
+  The branch protection check also reconciles the latest baseline file changes with Tide merges, Prow labels and independent OWNERS approval.
   CodePipeline records show whether each merged commit reached the environment, directly or in a later revision.
   Argo CD metrics show whether deployed applications settled during the lookback window (normally 30 minutes).
 automation: >-
   Read-only collectors gather GitHub, Prow, CodePipeline and application metrics. Missing records, paging limits
-  and stale metrics can leave coverage incomplete. PR history alone cannot distinguish administrator bypass.
+  and stale metrics can leave coverage incomplete. Baseline history covers the most recent write to each file.
+  Direct writes outside that scope require separate audit event coverage.
   Daily snapshots can miss short outages. Optional pre-merge end-to-end tests are outside scope.
 validation: >-
   Pass and fail fixtures exercise all four checks, including missing approvals, failed deployments and unhealthy

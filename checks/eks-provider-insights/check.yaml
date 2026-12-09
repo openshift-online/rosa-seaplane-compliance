@@ -1,0 +1,32 @@
+id: eks-provider-insights
+title: EKS cluster insights and version support
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-IBP
+  why: Reviews the cloud provider's cluster findings and published support data for deployed versions.
+description: Checks cluster insights, Kubernetes version support, and compatibility of installed EKS add-ons
+  in the configured account and region scope.
+limits:
+- An insight must have been refreshed within 48 hours. A warning is overdue after 30 days in warning status.
+- Standard and extended Kubernetes support are recorded separately. Unsupported Kubernetes versions fail.
+- Add-on coverage applies to versions managed by EKS and published for the installed Kubernetes and platform versions.
+- Review any approved exception against the specific finding.
+rules:
+  provider-insights.collection-incomplete:
+    kind: incomplete
+    title: Provider insight or version evidence is incomplete
+    fix: Verify inventory and version-catalogue reads and check the provider's refresh and status timestamps.
+  provider-insights.error:
+    kind: violation
+    title: A current provider insight reports an error
+    fix: Review the provider insight for the affected cluster and address the reported condition.
+  provider-insights.warning-overdue:
+    kind: violation
+    title: A provider insight has been in warning status for more than 30 days
+    fix: Review the warning and address the condition or document an approved exception.
+  provider-insights.version-unsupported:
+    kind: violation
+    title: An installed cluster or add-on version is unsupported
+    fix: Upgrade the cluster or add-on to a version that the provider supports for this configuration.

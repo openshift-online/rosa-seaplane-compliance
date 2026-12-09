@@ -1,23 +1,27 @@
 id: merge-gate-enforced
-title: Default branch protection
+title: Repository branch protection
 kind: state
 targets: repos
 frequency: daily
 requirements:
 - id: KSI-CMT-VTD
   why: Verifies that repository settings require automated validation before merge.
-description: Checks whether the default branch requires independent approval and passing checks, restricts
-  direct and force pushes, and applies the gate to administrators.
+- id: KSI-CMT-LMC
+  why: Reconciles the latest changes to the baseline files and their OWNERS file with the repository's merge records.
+description: Checks whether the assessed branch requires independent approval and passing checks, restricts
+  direct and force pushes, and applies the gate to administrators. On the baseline repository, it also
+  reconciles the latest register changes with Prow and Tide merge evidence.
 limits:
 - Reads classic GitHub branch protection. A gate implemented only through GitHub rulesets can appear unenforced.
 - Prow approval rules come from repository and organization Tide configurations. GitHub enforcement is recognized
   through merge restrictions or a required Tide status.
 - This is a configuration snapshot. The merged PR check verifies what happened on individual merges.
+- Baseline history covers the most recent write to each register file and its OWNERS file. The check requires Prow labels and independent approval from the preceding OWNERS roster. The merged PR check evaluates required CI separately.
 rules:
   merge-gate.no-branch-protection:
     kind: violation
-    title: The default branch has no protection
-    fix: 'Protect the default branch: require a pull request, required status checks and an approval before
+    title: The assessed branch has no protection
+    fix: 'Protect the assessed branch: require a pull request, required status checks and an approval before
       merge, and forbid force-pushes.'
   merge-gate.no-approval-required:
     kind: violation
@@ -33,13 +37,21 @@ rules:
   merge-gate.no-required-checks:
     kind: violation
     title: No required status checks
-    fix: Configure required status checks on the default branch so nothing merges with failing CI.
+    fix: Configure required status checks on the assessed branch so nothing merges with failing CI.
   merge-gate.force-pushes-allowed:
     kind: violation
-    title: Force-pushes to the default branch are allowed
-    fix: Disable force-pushes on the default branch.
+    title: Force-pushes to the assessed branch are allowed
+    fix: Disable force-pushes on the assessed branch.
   merge-gate.admin-bypass:
     kind: violation
     title: Administrators can bypass the protection
     fix: Enforce the branch protection for administrators, so they cannot bypass reviews and checks with
       a direct push or merge.
+  merge-gate.register-change-bypassed:
+    kind: violation
+    title: A baseline file changed outside the approved merge process
+    fix: Investigate the write and apply the intended change through a Prow-approved PR merged by Tide.
+  merge-gate.register-history-unverified:
+    kind: incomplete
+    title: Baseline merge history could not be verified
+    fix: Verify read access to the register's commit history, pull requests, changed files, label timeline and approval comments.

@@ -1,0 +1,35 @@
+{
+  "check": "dos-protection-settings",
+  "target": "regional",
+  "collected_at": "2026-01-02T03:04:05Z",
+  "register": {
+    "repository": "example/private-records",
+    "path": "compliance/registers/entry-points.yaml",
+    "branch": "main",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "problems": [],
+  "regions": [
+    {
+      "name": "example-region",
+      "problems": [],
+      "endpoints": [
+        {
+          "name": "public-gateway/default",
+          "request_throttle": true,
+          "web_rate_limit": null,
+          "managed_protection": false,
+          "exception": null
+        },
+        {
+          "name": "public-display",
+          "request_throttle": false,
+          "web_rate_limit": false,
+          "managed_protection": false,
+          "exception": "public-display-temporary"
+        }
+      ]
+    }
+  ]
+}

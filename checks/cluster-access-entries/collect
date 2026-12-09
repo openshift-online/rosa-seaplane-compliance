@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import eks
+from collectors.aws.client import Aws
+from collectors.runtime import CollectionError, run
+from lib.day_window import fmt
+from tool import environment
+
+MODES = {"API": "api", "API_AND_CONFIG_MAP": "api-and-config-map", "CONFIG_MAP": "config-map"}
+
+
+def required_string(doc, field):
+    value = doc.get(field)
+    if not isinstance(value, str) or not value:
+        raise CollectionError(f"missing identity field {field}")
+    return value
+
+
+def access_policies(aws, region, cluster, principal):
+    response = eks.read(aws, region, "list-associated-access-policies", "--cluster-name", cluster,
+                        "--principal-arn", principal)
+    if response.get("principalArn") != principal or response.get("clusterName") != cluster:
+        raise CollectionError("access policy response does not identify the queried entry")
+    policies = []
+    for policy in eks.items(response, "associatedAccessPolicies", dict):
+        scope = policy.get("accessScope")
+        if not isinstance(scope, dict) or scope.get("type") not in ("cluster", "namespace"):
+            raise CollectionError("invalid policy access scope")
+        namespaces = scope.get("namespaces", [])
+        if (not isinstance(namespaces, list) or any(not isinstance(n, str) or not n for n in namespaces)
+                or (scope["type"] == "namespace") != bool(namespaces)):
+            raise CollectionError("invalid policy namespaces")
+        policies.append({"policy": required_string(policy, "policyArn"), "scope": scope["type"],
+                         "namespaces": sorted(namespaces)})
+    return policies
+
+
+def access_entry(aws, region, cluster, principal, problems):
+    response = eks.read(aws, region, "describe-access-entry", "--cluster-name", cluster,
+                        "--principal-arn", principal)
+    entry = response.get("accessEntry")
+    if not isinstance(entry, dict) or entry.get("principalArn") != principal or entry.get("clusterName") != cluster:
+        raise CollectionError("access entry response does not match the queried identity")
+    groups = entry.get("kubernetesGroups", [])
+    if not isinstance(groups, list) or any(not isinstance(group, str) or not group for group in groups):
+        raise CollectionError("access entry has invalid Kubernetes groups")
+    username = required_string(entry, "username")
+    kind = required_string(entry, "type")
+    policies = eks.observe(problems, "associated access policies",
+                           lambda: access_policies(aws, region, cluster, principal), None)
+    return {"principal": principal, "username": username, "type": kind, "groups": sorted(groups), "policies": policies}
+
+
+def access_entries(aws, region, cluster, problems):
+    response = eks.read(aws, region, "list-access-entries", "--cluster-name", cluster)
+    principals = eks.unique_strings(eks.items(response, "accessEntries", str))
+    entries = []
+    for principal in principals:
+        entry = eks.observe(problems, "a listed access entry",
+                            lambda: access_entry(aws, region, cluster, principal, problems), None)
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def pod_binding(aws, region, cluster, association_id):
+    doc = eks.read(aws, region, "describe-pod-identity-association", "--cluster-name", cluster,
+                   "--association-id", association_id).get("association")
+    if not isinstance(doc, dict) or doc.get("associationId") != association_id or doc.get("clusterName") != cluster:
+        raise CollectionError("workload identity response does not match the queried association")
+    target_role = doc.get("targetRoleArn")
+    if target_role is not None and (not isinstance(target_role, str) or not target_role):
+        raise CollectionError("invalid target role")
+    return {"id": association_id, "namespace": required_string(doc, "namespace"),
+            "service_account": required_string(doc, "serviceAccount"), "role": required_string(doc, "roleArn"),
+            "target_role": target_role}
+
+
+def pod_bindings(aws, region, cluster, problems):
+    response = eks.read(aws, region, "list-pod-identity-associations", "--cluster-name", cluster)
+    ids = eks.unique_strings([required_string(item, "associationId") for item in eks.items(response, "associations", dict)])
+    bindings = []
+    for association_id in ids:
+        binding = eks.observe(problems, "a listed workload identity binding",
+                              lambda: pod_binding(aws, region, cluster, association_id), None)
+        if binding is not None:
+            bindings.append(binding)
+    return bindings
+
+
+def read_cluster(aws, region, name):
+    problems = []
+    description = eks.observe(problems, "cluster description", lambda: eks.describe_cluster(aws, region, name), {})
+    configuration = description.get("accessConfig")
+    mode = configuration.get("authenticationMode") if isinstance(configuration, dict) else None
+    mode = MODES.get(mode) if isinstance(mode, str) else None
+    if description and mode is None:
+        problems.append("cluster authentication mode is missing or unknown")
+    entries = None
+    if mode in ("api", "api-and-config-map"):
+        entries = eks.observe(problems, "access entry inventory", lambda: access_entries(aws, region, name, problems), None)
+    bindings = eks.observe(problems, "workload identity inventory", lambda: pod_bindings(aws, region, name, problems), None)
+    return {"name": name, "authentication_mode": mode, "entries": entries, "pod_identities": bindings, "problems": problems}
+
+
+def collect(target):
+    env = environment.load()
+    account = next((account for account in env["accounts"] if account["name"] == target), None)
+    if account is None:
+        raise CollectionError("target account is not configured")
+    aws = Aws(os.environ["AWS_PROFILE"])
+    regions = []
+    for region in env["regions"]:
+        problems = []
+        expected = eks.declared_clusters(account, region)
+        names = eks.observe(problems, "cluster inventory", lambda: eks.list_clusters(aws, region), None)
+        missing = sorted(set(expected) - set(names)) if names is not None else []
+        regions.append({"region": region, "declared_clusters": expected, "missing_clusters": missing,
+                        "clusters": [read_cluster(aws, region, name) for name in names or []], "problems": problems})
+    return {"check": os.environ["RSC_CHECK"], "target": target, "collected_at": fmt(datetime.now(timezone.utc)),
+            "regions": regions}
+
+
+if __name__ == "__main__":
+    run(collect)
