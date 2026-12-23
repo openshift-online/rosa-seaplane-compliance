@@ -15,7 +15,8 @@ from lib.day_window import parse_time
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "registers/schema"
 SCOPED_REGISTERS = ("entry-points", "privileged-access", "cluster-automation", "exceptions",
-                    "identity-providers", "secret-rotation", "cloud-automation", "recovery-objectives")
+                    "identity-providers", "secret-rotation", "cloud-automation", "recovery-objectives",
+                    "network-zones")
 
 
 class RegisterError(CollectionError):

@@ -1,0 +1,68 @@
+id: aws-network-zone-filter-rules
+title: Isolated network zones
+description: Compares declared network zones and the flows between them with the ordered access-control rules that
+  enforce them, for every discovered instance of each zone.
+kind: state
+targets: accounts
+frequency: daily
+requirements:
+- id: KSI-CNA-ULN
+  why: Establishes that each zone instance is confined by its own ordered rule set and that no earlier rule opens a
+    denied flow to another instance.
+- id: KSI-CNA-RNT
+  why: Checks that traffic between zone instances is denied in both directions by configuration rather than left to a
+    default rule set.
+limits:
+- Evaluates the network-ACL layer only. Security groups, route tables, host firewalls and workload network policies
+  are separate evidence, and an allowed path here can still be blocked elsewhere.
+- Establishes configuration, not packet reachability. Measured paths are collected separately.
+- Reads IPv4 rules. IPv6 rules are counted and reported as unevaluated rather than judged.
+- Excludes the non-configurable final deny every ACL carries, so the declared deny must be explicit.
+- Covers the zones and flows the private register declares for this account and the regions declared for the
+  environment. An account with no declared zones reports an empty inventory.
+- Evaluates denied flows between distinct instances of one tag-discovered zone. Any other flow assigned to
+  this control is reported as unevaluated rather than passed. Zones declared as fixed ranges are carried for
+  other controls and are not reconciled here.
+- Judges a flow denied only when one deny rule covers the whole peer range ahead of every intersecting allow. A range
+  denied in several pieces is reported rather than resolved.
+rules:
+  zones.instance-count:
+    kind: incomplete
+    title: A zone has a different number of instances than declared
+    fix: Reconcile the declared instance count with the deployed zones, or correct the register entry.
+  zones.member-count:
+    kind: incomplete
+    title: A zone instance has a different number of members than declared
+    fix: Restore the missing member subnet, remove the stray one, or correct the declared member count.
+  zones.acl-not-dedicated:
+    kind: violation
+    title: A zone instance does not have its own access-control list
+    fix: Give the instance one access-control list covering its members and nothing else.
+  zones.acl-default:
+    kind: violation
+    title: A zone member has fallen back to the default access-control list
+    fix: Reapply the instance's own access-control list to the listed member subnet.
+  zones.deny-rule-missing:
+    kind: violation
+    title: A denied flow has no rule covering a peer instance
+    fix: Add an all-protocol deny rule covering the peer range in the reported direction.
+  zones.flow-not-denied:
+    kind: violation
+    title: An earlier rule allows a flow that is declared denied
+    fix: Remove the earlier allow rule or renumber the deny ahead of it.
+  zones.member-cluster-tagged:
+    kind: violation
+    title: A zone member carries a cluster membership tag
+    fix: Remove the cluster tag so shared workloads and load balancers are never placed in the zone.
+  zones.rules-not-evaluated:
+    kind: incomplete
+    title: An access-control list has rules this check cannot evaluate
+    fix: Review the listed rules by hand and confirm they do not open a denied flow.
+  zones.declaration-invalid:
+    kind: incomplete
+    title: A declared flow names an undeclared zone
+    fix: Declare the named zone in the register or correct the flow entry.
+  zones.flow-not-evaluated:
+    kind: incomplete
+    title: A declared flow assigned to this control is not evaluated
+    fix: Evaluate the flow in this check, reassign it to the control that carries it, or correct the entry.

@@ -1,0 +1,103 @@
+{
+  "check": "aws-network-zone-filter-rules",
+  "target": "example-drifted",
+  "collected_at": "2026-12-22T00:05:00Z",
+  "regions": [
+    {
+      "region": "us-east-1",
+      "zones": [
+        {
+          "zone": "hcp-slot",
+          "instance": "01",
+          "members": [
+            {"subnet": "subnet-example0001", "cidr": "10.1.0.0/24", "cluster_tagged": true},
+            {"subnet": "subnet-example0002", "cidr": "10.1.1.0/24", "cluster_tagged": false}
+          ],
+          "acls": [
+            {
+              "id": "acl-example0001",
+              "default": false,
+              "associated": ["subnet-example0001", "subnet-example0002"],
+              "excluded_rules": 0,
+              "ingress": [
+                {"number": 100, "action": "allow", "protocol": "-1", "cidr": "10.1.0.0/22"},
+                {"number": 110, "action": "allow", "protocol": "-1", "cidr": "10.0.0.0/18"},
+                {"number": 140, "action": "allow", "protocol": "-1", "cidr": "10.255.0.0/24"},
+                {"number": 200, "action": "deny", "protocol": "-1", "cidr": "10.0.0.0/16"},
+                {"number": 210, "action": "deny", "protocol": "-1", "cidr": "10.1.0.0/16"},
+                {"number": 300, "action": "allow", "protocol": "-1", "cidr": "0.0.0.0/0"}
+              ],
+              "egress": [
+                {"number": 100, "action": "allow", "protocol": "-1", "cidr": "10.1.0.0/22"},
+                {"number": 110, "action": "allow", "protocol": "-1", "cidr": "10.0.0.0/18"},
+                {"number": 140, "action": "allow", "protocol": "-1", "cidr": "10.255.0.0/24"},
+                {"number": 200, "action": "deny", "protocol": "-1", "cidr": "10.0.0.0/16"},
+                {"number": 210, "action": "deny", "protocol": "-1", "cidr": "10.1.0.0/16"},
+                {"number": 300, "action": "allow", "protocol": "-1", "cidr": "0.0.0.0/0"}
+              ]
+            }
+          ]
+        },
+        {
+          "zone": "hcp-slot",
+          "instance": "02",
+          "members": [
+            {"subnet": "subnet-example0003", "cidr": "10.1.4.0/24", "cluster_tagged": false},
+            {"subnet": "subnet-example0004", "cidr": "10.1.5.0/24", "cluster_tagged": false}
+          ],
+          "acls": [
+            {
+              "id": "acl-example0002",
+              "default": false,
+              "associated": ["subnet-example0003", "subnet-example0004"],
+              "excluded_rules": 0,
+              "ingress": [
+                {"number": 50, "action": "allow", "protocol": "-1", "cidr": "10.1.0.0/24"},
+                {"number": 100, "action": "allow", "protocol": "-1", "cidr": "10.1.4.0/22"},
+                {"number": 110, "action": "allow", "protocol": "-1", "cidr": "10.0.0.0/18"},
+                {"number": 140, "action": "allow", "protocol": "-1", "cidr": "10.255.0.0/24"},
+                {"number": 200, "action": "deny", "protocol": "-1", "cidr": "10.0.0.0/16"},
+                {"number": 210, "action": "deny", "protocol": "-1", "cidr": "10.1.0.0/16"},
+                {"number": 300, "action": "allow", "protocol": "-1", "cidr": "0.0.0.0/0"}
+              ],
+              "egress": [
+                {"number": 50, "action": "allow", "protocol": "-1", "cidr": "10.1.0.0/24"},
+                {"number": 100, "action": "allow", "protocol": "-1", "cidr": "10.1.4.0/22"},
+                {"number": 110, "action": "allow", "protocol": "-1", "cidr": "10.0.0.0/18"},
+                {"number": 140, "action": "allow", "protocol": "-1", "cidr": "10.255.0.0/24"},
+                {"number": 200, "action": "deny", "protocol": "-1", "cidr": "10.0.0.0/16"},
+                {"number": 210, "action": "deny", "protocol": "-1", "cidr": "10.1.0.0/16"},
+                {"number": 300, "action": "allow", "protocol": "-1", "cidr": "0.0.0.0/0"}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "zones": [
+      {
+        "id": "zone-hcp-slot",
+        "zone": "hcp-slot",
+        "select": "subnet-tag",
+        "tag": "seaplane.io/hcp-slot",
+        "instances": 2,
+        "members": 2,
+        "region": null
+      }
+    ],
+    "flows": [
+      {
+        "id": "flow-slot-to-other-slot",
+        "from": "hcp-slot",
+        "to": "hcp-slot",
+        "instances": "different",
+        "expect": "deny",
+        "enforced_by": "network-acl",
+        "region": null
+      }
+    ],
+    "provenance": {"local": true, "file": "network-zones.yaml"}
+  }
+}

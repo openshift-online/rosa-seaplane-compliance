@@ -2,16 +2,24 @@ id: KSI-CNA-ULN
 owner: platform-team
 reviewed: false
 measures: >-
-  Checks review AWS network configuration and compare a declared matrix of allowed and denied
-  platform TCP paths with recorded probe results.
+  Checks compare declared network zones with the ordered access-control rules that enforce the
+  flows between them. Each discovered instance must be confined by its own rule set, and a flow
+  declared denied is judged against the rules in both directions: one deny rule must cover the
+  whole peer range ahead of every intersecting allow.
 automation: >-
-  Each daily run reads Security Hub and queries raw path telemetry for the completed UTC day. A
-  denied probe needs a contemporaneous successful control, and a failed allowed probe is judged when
-  its destination is shown reachable.
+  Each daily run reads every discovered instance of each declared zone with its member subnets
+  and ordered rules, reconciling the discovered instances and members against the declared counts.
 validation: >-
-  Tests exercise stale or mismatched series, failed controls and unexpected connectivity.
-  Integration verification requires deployed probes and a reviewed path matrix.
+  Tests exercise a peer range left uncovered, an allow renumbered ahead of the deny, a partially
+  overlapping allow, and a zone member that fell back to the default rule set. Integration
+  verification requires the reviewed zone register.
 gaps:
-- The probes cover TCP from dedicated platform test workloads.
-- Workload identity, application-layer authorization and hosted network paths require additional
-  evidence.
+- Zone isolation evidence covers the network-ACL layer only. Security groups, route tables, host
+  firewalls and workload network policies carry no evidence here, and a flow this check reports as
+  denied can still be reachable through one of them. The platform's node security groups are
+  selected by cluster name and are shared across zone instances, so that layer does not enforce
+  the separation this check measures.
+- Zone evidence establishes configuration, not packet reachability.
+- Zone rules are evaluated for IPv4. IPv6 rules are counted and reported as unevaluated.
+- A peer range denied in several pieces rather than by one covering rule is reported rather than
+  resolved.

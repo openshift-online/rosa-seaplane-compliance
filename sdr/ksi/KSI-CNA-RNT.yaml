@@ -2,17 +2,13 @@ id: KSI-CNA-RNT
 owner: platform-team
 reviewed: false
 measures: >-
-  Checks review configured public entry-point protections and network rules. They flag unrestricted
-  security-group egress and compare recorded TCP probe results with declared allowed and denied
-  paths.
+  Checks confirm that traffic between instances of a declared network zone is denied in both
+  directions by ordered configuration rules rather than left to a default rule set.
 automation: >-
-  Each daily run reads Security Hub and the relevant endpoint and security-group APIs. The probe
-  check reads raw telemetry for the completed UTC day and matches it to a reviewed path inventory.
+  Each daily run reads the ordered access-control rules of every discovered instance of each
+  declared zone.
 validation: >-
-  Tests exercise prefix-list and egress decisions and probe freshness, allowed controls, and
-  unexpected connectivity. Integration verification of the probe check depends on deployed probes
-  and a reviewed path matrix.
+  Tests exercise zone rules that leave a peer range uncovered or allow ahead of the deny.
 gaps:
-- Cloud settings and the selected TCP probes cover specific routes.
-- Endpoint policies, workload identities, hosted network paths and application-layer authorization
-  need separate evidence.
+- Zone denial is established by configuration rules in both directions; a flow denied there can
+  still be reachable through security groups, route tables or workload policies.

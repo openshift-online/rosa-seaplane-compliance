@@ -110,6 +110,50 @@ class ScopedValidation(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(RegisterError, "schema violation"):
                 validate_register("recovery-objectives", yaml.safe_dump(scoped({**entry, field: value})))
 
+    def test_network_zone_and_flow_entries_keep_their_fields_apart(self):
+        zone = {"id": "zone-slot", "kind": "zone", "zone": "slot", "select": "subnet-tag",
+                "tag": "example.test/slot", "instanced": "tag-value", "expect-instances": 60,
+                "expect-members": 3, "source-reference": "https://example.test/slots.tf"}
+        flow = {"id": "flow-slot", "kind": "flow", "from": "slot", "to": "slot",
+                "instances": "different", "expect": "deny", "enforced-by": "network-acl"}
+        document = scoped(zone, flow, account="example")
+        self.assertEqual(validate_register("network-zones", yaml.safe_dump(document)), document)
+        for entry, field, value in [(zone, "select", "cidr-list"), (zone, "expect-members", 0),
+                                    (zone, "expect", "deny"), (zone, "source-reference", "slots.tf"),
+                                    (flow, "enforced-by", "wishful-thinking"), (flow, "instances", "many"),
+                                    (flow, "tag", "example.test/slot")]:
+            with self.subTest(field=field), self.assertRaisesRegex(RegisterError, "schema violation"):
+                validate_register("network-zones", yaml.safe_dump(scoped({**entry, field: value})))
+        for missing in ("zone", "tag", "expect-instances"):
+            with self.subTest(missing=missing), self.assertRaisesRegex(RegisterError, "schema violation"):
+                validate_register("network-zones", yaml.safe_dump(scoped({k: v for k, v in zone.items()
+                                                                          if k != missing})))
+
+    def test_a_range_zone_declares_cidrs_instead_of_a_tag_selector(self):
+        ranges = {"id": "zone-regional", "kind": "zone", "zone": "regional", "select": "cidr",
+                  "cidrs": ["10.9.0.0/16"]}
+        document = scoped(ranges, account="example")
+        self.assertEqual(validate_register("network-zones", yaml.safe_dump(document)), document)
+        # A range zone is not reconciled, so the discovery fields must not appear on it.
+        for field, value in (("tag", "example.test/slot"), ("instanced", "tag-value"),
+                             ("expect-instances", 60), ("expect-members", 3),
+                             ("cidrs", ["10.9.0.0"]), ("cidrs", [])):
+            with self.subTest(field=field), self.assertRaisesRegex(RegisterError, "schema violation"):
+                validate_register("network-zones", yaml.safe_dump(scoped({**ranges, field: value})))
+        with self.assertRaisesRegex(RegisterError, "schema violation"):
+            validate_register("network-zones", yaml.safe_dump(scoped({k: v for k, v in ranges.items()
+                                                                      if k != "cidrs"})))
+
+    def test_each_flow_names_a_control_that_a_check_owns(self):
+        flow = {"id": "flow-rc", "kind": "flow", "from": "slot", "to": "regional",
+                "instances": "any", "expect": "deny", "enforced-by": "no-route"}
+        for control in ("network-acl", "security-group", "no-route", "workload-policy"):
+            document = scoped({**flow, "enforced-by": control}, account="example")
+            with self.subTest(control=control):
+                self.assertEqual(validate_register("network-zones", yaml.safe_dump(document)), document)
+        with self.assertRaisesRegex(RegisterError, "schema violation"):
+            validate_register("network-zones", yaml.safe_dump(scoped({**flow, "enforced-by": "hope"})))
+
     def test_wave_one_exception_kinds_retain_expiration_validation(self):
         for kind in ("workload-redundancy", "leftover", "running-image", "node-image"):
             record = scoped({**exception(starts="2026-01-15"), "kind": kind})

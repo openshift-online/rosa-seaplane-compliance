@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Declared network zones and the flows between them",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scopes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["environment", "entries"],
+        "properties": {
+          "environment": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Logical name. Omit for all accounts."
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^(global|[a-z]{2}(?:-[a-z]+)+-[0-9]+)$",
+            "description": "Omit for all regions."
+          },
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "zone-name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "kind": {"enum": ["zone", "flow"]},
+        "zone": {"$ref": "#/$defs/zone-name"},
+        "select": {
+          "enum": ["subnet-tag", "cidr"],
+          "description": "How members are found. Tag selectors bind to reality and are reconciled against the declared counts. Use cidr only for a zone that cannot be discovered in this account, such as another account's network."
+        },
+        "tag": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "instanced": {
+          "enum": ["tag-value"],
+          "description": "Each distinct tag value is its own instance of the zone."
+        },
+        "expect-instances": {"type": "integer", "minimum": 0},
+        "expect-members": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Members per instance, so a lost or stray subnet is visible."
+        },
+        "cidrs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}$"}
+        },
+        "from": {"$ref": "#/$defs/zone-name"},
+        "to": {"$ref": "#/$defs/zone-name"},
+        "instances": {"enum": ["same", "different", "any"]},
+        "expect": {"enum": ["allow", "deny"]},
+        "enforced-by": {
+          "enum": ["network-acl", "security-group", "no-route", "workload-policy"],
+          "description": "Which control is asserted to carry the flow. One check owns each value; a check reports any flow it owns but cannot evaluate rather than passing silently."
+        },
+        "source-reference": {"type": "string", "pattern": "^https://\\S+$"},
+        "starts": {"type": "string", "format": "date"},
+        "expires": {"type": "string", "format": "date"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["kind"], "properties": {"kind": {"const": "zone"}}},
+          "then": {
+            "required": ["zone", "select"],
+            "not": {
+              "anyOf": [
+                {"required": ["from"]},
+                {"required": ["to"]},
+                {"required": ["instances"]},
+                {"required": ["expect"]},
+                {"required": ["enforced-by"]}
+              ]
+            },
+            "allOf": [
+              {
+                "if": {"required": ["select"], "properties": {"select": {"const": "subnet-tag"}}},
+                "then": {
+                  "required": ["tag", "instanced", "expect-instances", "expect-members"],
+                  "not": {"required": ["cidrs"]}
+                }
+              },
+              {
+                "if": {"required": ["select"], "properties": {"select": {"const": "cidr"}}},
+                "then": {
+                  "required": ["cidrs"],
+                  "not": {
+                    "anyOf": [
+                      {"required": ["tag"]},
+                      {"required": ["instanced"]},
+                      {"required": ["expect-instances"]},
+                      {"required": ["expect-members"]}
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {"required": ["kind"], "properties": {"kind": {"const": "flow"}}},
+          "then": {
+            "required": ["from", "to", "instances", "expect", "enforced-by"],
+            "not": {
+              "anyOf": [
+                {"required": ["zone"]},
+                {"required": ["select"]},
+                {"required": ["tag"]},
+                {"required": ["instanced"]},
+                {"required": ["expect-instances"]},
+                {"required": ["expect-members"]},
+                {"required": ["cidrs"]}
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

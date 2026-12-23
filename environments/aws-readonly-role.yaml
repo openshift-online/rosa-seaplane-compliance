@@ -59,6 +59,10 @@ actions:
     needed-by: aws-security-group-egress, leftover-cloud-resources (rules and unused groups)
   - action: ec2:GetManagedPrefixListEntries
     needed-by: aws-security-group-egress (CIDRs referenced by outbound rules)
+  - action: ec2:DescribeSubnets
+    needed-by: aws-network-zone-filter-rules (tag-selected zone members and their ranges)
+  - action: ec2:DescribeNetworkAcls
+    needed-by: aws-network-zone-filter-rules (subnet associations and ordered ingress and egress rules)
   - action: iam:GetSAMLProvider
     needed-by: sign-in-paths-restricted (SAML entity ID)
   - action: securityhub:DescribeHub

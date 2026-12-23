@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Read the declared network zones for one account and the rules enforcing them."""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from collectors.aws import zones
+from collectors.aws.client import Aws
+from collectors.github.commits import Gh
+from collectors.github.registers import read_register, region_matches
+from collectors.runtime import envelope, run
+from tool import environment
+
+
+def declarations(entries, kind):
+    return [entry for entry in entries if entry["kind"] == kind]
+
+
+def declared_zone(entry):
+    """A zone is either discovered by tag and reconciled, or declared as fixed ranges."""
+    common = {"id": entry["id"], "zone": entry["zone"], "select": entry["select"],
+              "region": entry["region"]}
+    if entry["select"] == "cidr":
+        return {**common, "cidrs": entry["cidrs"]}
+    return {**common, "tag": entry["tag"], "instances": entry["expect-instances"],
+            "members": entry["expect-members"]}
+
+
+def declared_flow(entry):
+    return {"id": entry["id"], "from": entry["from"], "to": entry["to"],
+            "instances": entry["instances"], "expect": entry["expect"],
+            "enforced_by": entry["enforced-by"], "region": entry["region"]}
+
+
+def collect(target, config=None, aws=None, register=None):
+    config = environment.load() if config is None else config
+    if register is None:
+        register = read_register(Gh(), config["records"], "network-zones",
+                                 environment=config["name"], account=target)
+    entries = register["entries"]
+    aws = Aws(os.environ["AWS_PROFILE"]) if aws is None else aws
+    # Declared ranges are carried for the policy, not discovered. Everything else goes to the
+    # reader, which rejects a selector it does not implement rather than dropping it.
+    discovered = [entry for entry in declarations(entries, "zone") if entry["select"] != "cidr"]
+    regions = [zones.read_region(aws, region, [entry for entry in discovered
+                                               if region_matches(entry["region"], region)])
+               for region in config["regions"]]
+    return envelope(target, regions=regions, expected={
+        "zones": [declared_zone(entry) for entry in declarations(entries, "zone")],
+        "flows": [declared_flow(entry) for entry in declarations(entries, "flow")],
+        "provenance": register["provenance"],
+    })
+
+
+if __name__ == "__main__":
+    run(collect, compact=True)
